@@ -1,10 +1,12 @@
 {
     "cSpell.words": [
         "almguru",
+        "ARTIFACTSTAGINGDIRECTORY",
         "BUILDKIT",
         "eastus",
         "endgroup",
         "LASTEXITCODE",
+        "LISTTEMPLATES",
         "logissue",
         "myapp",
         "myproduct",
@@ -13,7 +15,22 @@
         "nunit",
         "pscore",
         "pwsh",
+        "RUNBUILDTEMPLATE",
         "setvariable",
+        "SOURCEBRANCHNAME",
+        "STAGEDEPENDENCIES",
+        "TEMPDIRECTORY",
+        "TESTAZURECLI",
+        "TESTBUILDDOTNET",
+        "TESTCHECKOUT",
+        "TESTDOCKER",
+        "TESTINVOKETESTRUNNER",
+        "TESTSCRIPTS",
+        "TESTUSETEMPLATEFILES",
+        "updatebuildnumber",
+        "uploadsummary",
+        "VERIFYTEMPLATEACCESSIBILITY",
+        "VERIFYTEMPLATESTRUCTURE",
         "vstest",
         "vsts",
         "xunit"
@@ -24,4 +41,3 @@
     },
     "sarif-viewer.connectToGithubCodeScanning": "on"
 }
- 
