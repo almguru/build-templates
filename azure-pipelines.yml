@@ -46,12 +46,12 @@ stages:
               packageType: 'sdk'
               version: '11.x'
 
-          - task: gitversion-setup@5
+          - task: gitversion-setup@5.0.0
             displayName: 'Install GitVersion'
             inputs:
               versionSpec: '7.x'
 
-          - task: gitversion-execute@5
+          - task: gitversion-execute@5.0.0
             displayName: 'Calculate SemVer'
             inputs:
               targetPath: '$(Build.Repository.LocalPath)'
