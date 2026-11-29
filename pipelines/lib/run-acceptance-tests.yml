@@ -23,7 +23,7 @@
 #   parameters:
 #     environmentName: 'Development'
 #     runtimeType: 'dotnet'
-#     runtimeVersion: '10.x'
+#     runtimeVersion: '11.x'
 #     suiteName: 'API Tests'
 #     files: '**/*AcceptanceTests.dll'
 #
@@ -140,7 +140,7 @@ parameters:
       - 'dotnet'
       - 'pester'
 
-  # .NET SDK version (default '10.x'), or Pester 'latest' / exact stable version >= 5.
+  # .NET SDK version (default '11.x'), or Pester 'latest' / exact stable version >= 5.
   # Empty uses the runtime default; Pester latest follows stable releases across majors.
   - name: runtimeVersion
     type: string
@@ -182,7 +182,7 @@ parameters:
 
       - name: 'dotnet'
         runCmd: 'dotnet'
-        version: '10.x'
+        version: '11.x'
         resultsFormatName: 'VSTest'
         resultsFilePattern: '**/*.trx'
         resultsArguments: '--report-trx --results-directory'

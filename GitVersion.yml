@@ -1,3 +1,5 @@
+calculation:
+  mode: ContinuousDeployment
+  next-version: 1.0.0
+output: {}
 workflow: GitHubFlow/v1
-next-version: 1.0.0
-mode: ContinuousDeployment

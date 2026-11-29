@@ -15,7 +15,7 @@ parameters:
 # - buildContext: Path to the build context (directory containing the Dockerfile and other files)
 # - repositoryName: Name of the repository within the container registry (e.g., 'product/component')
 # - buildArguments: Optional build arguments for the Docker build command
-# - tag: Optional tag for the Docker image (default is '$(GitVersion.SemVer)')
+# - tag: Optional tag for the Docker image (default is '$(GitVersion_SemVer)')
 # Example:
 # images:
 # - name: 'crawler'
@@ -31,10 +31,10 @@ parameters:
 
 # Default tag for Docker images if not specified in the image object
 # This can be overridden by specifying a 'tag' in the image object
-# Default is '$(GitVersion.SemVer)' which uses the semantic versioning from GitVersion
+# Default is '$(GitVersion_SemVer)' which uses the semantic versioning from GitVersion
 - name: defaultImageTag
   type: string
-  default: '$(GitVersion.SemVer)'
+  default: '$(GitVersion_SemVer)'
 
 steps:
 - ${{ each image in parameters.images }}:
