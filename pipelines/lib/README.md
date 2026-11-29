@@ -36,7 +36,7 @@ resources:
 
 A comprehensive template for building, testing, publishing, and packaging .NET projects with support for multi-framework scenarios, code signing, coverage reporting, and artifact staging.
 
-The template installs the .NET 10 SDK by default. Set `versionSpec` to use a different SDK version.
+The template installs the .NET 11 SDK by default. Set `versionSpec` to use a different SDK version. Install any older runtimes required by your tests separately.
 
 ### Parameters
 
@@ -65,8 +65,8 @@ The template installs the .NET 10 SDK by default. Set `versionSpec` to use a dif
 | `codeSigningServiceConnection` | string | `''` | Azure service connection for Key Vault access |
 | `codeSigningKeyVaultName` | string | `''` | Azure Key Vault name containing signing certificate |
 | `codeSigningCertificateSecretName` | string | `''` | Key Vault secret name containing the base64-encoded certificate |
-| `versionSpec` | string | `'10.x'` | .NET SDK version to install |
-| `nuGetVersionSpec` | string | `'7.x'` | NuGet tool version to install |
+| `versionSpec` | string | `'11.x'` | .NET SDK version to install |
+| `nuGetVersionSpec` | string | `'8.x'` | NuGet tool version to install |
 | `beforeBuildSteps` | stepList | `[]` | Custom steps to execute before build |
 
 ### Features
@@ -173,7 +173,7 @@ For projects requiring VSTest runner instead of Microsoft Testing Platform:
     buildAction: 'publish'
     buildSpec: 'src/MyApp.sln'
     buildConfiguration: 'Release'
-    versionSpec: '10.x'
+    versionSpec: '11.x'
     feedsToUse: 'select'
     vstsFeed: 'innersource'
     testSpec: '**/bin/Release/**/*Tests.dll'
@@ -602,7 +602,7 @@ Template for building and pushing Docker images to container registries with sup
 |-----------|------|---------|-------------|
 | `images` | object | Required | Collection of Docker image configurations |
 | `containerRegistry` | string | Required | Container registry service connection |
-| `defaultImageTag` | string | `'$(GitVersion.SemVer)'` | Default tag for images |
+| `defaultImageTag` | string | `'$(GitVersion_SemVer)'` | Default tag for images |
 
 ### Image Object Properties
 
@@ -627,7 +627,7 @@ Template for building and pushing Docker images to container registries with sup
       dockerFile: './src/api/Dockerfile'
       buildContext: './src/api'
       repositoryName: 'myproduct'
-      buildArguments: '--build-arg VERSION=$(GitVersion.SemVer)'
+      buildArguments: '--build-arg VERSION=$(GitVersion_SemVer)'
     - name: 'worker'
       dockerFile: './src/worker/Dockerfile'
       buildContext: './src/worker'
@@ -641,7 +641,7 @@ Template for building and pushing Docker images to container registries with sup
 
 Template for running acceptance tests in Azure DevOps pipelines with support for .NET test assemblies, Pester test scripts, Azure Key Vault integration, and custom test configuration.
 
-For .NET acceptance tests, the template uses the .NET 10 SDK when `runtimeVersion` is omitted. Set `runtimeVersion` to use a different SDK version.
+For .NET acceptance tests, the template uses the .NET 11 SDK when `runtimeVersion` is omitted. Set `runtimeVersion` to use a different SDK version, and install any older runtimes required by your tests separately.
 
 ### Parameters
 
@@ -659,7 +659,7 @@ For .NET acceptance tests, the template uses the .NET 10 SDK when `runtimeVersio
 | `afterTestsSteps` | stepList | `[]` | Custom steps to execute after running tests |
 | `suiteName` | string | `''` | Descriptive name for the test suite |
 | `runtimeType` | string | `'none'` | Runtime environment (`none`, `dotnet`, `pester`) |
-| `runtimeVersion` | string | `''` | .NET uses `10.x` when omitted; Pester uses latest stable. Specify an override to pin either runtime. |
+| `runtimeVersion` | string | `''` | .NET uses `11.x` when omitted; Pester uses latest stable. Specify an override to pin either runtime. |
 | `artifactName` | string | `'deploy'` | Directory under `$(Pipeline.Workspace)` containing staged/downloaded tests |
 | `files` | string | `'**/*Tests.dll'` | Test-file glob; explicitly use `'**/*.Tests.ps1'` for Pester |
 | `arguments` | string | `''` | Additional runner arguments; quote values containing spaces. See Pester options below |
@@ -998,7 +998,7 @@ stages:
       parameters:
         environmentName: 'Testing'
         runtimeType: 'dotnet'
-        runtimeVersion: '10.x'
+        runtimeVersion: '11.x'
         suiteName: 'Acceptance Tests'
         files: '**/*AcceptanceTests.dll'
 
