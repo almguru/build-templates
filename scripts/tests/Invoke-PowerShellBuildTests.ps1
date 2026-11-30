@@ -64,7 +64,8 @@ try {
     Write-Fixture 'nested/module.psm1' 'function Get-Sample { "sample" }'
     Write-Fixture 'nested/settings.psd1' "@{ Value = 'sample' }"
     Write-Fixture 'nested/data.txt' 'companion'
-    Write-Fixture 'special [bracket]/!+ [ok].ps1' 'Write-Output "special"'
+    Write-Fixture 'special [bracket]/!+ [ok]%0A.ps1' 'Write-Output "special"'
+    Write-Fixture 'special [bracket]/x+ [ok]%0A.ps1' 'Write-Output "sibling"'
     Write-Fixture 'helper/hidden.ps1' 'Write-Output "helper"'
     $step = [regex]::Match($template, "(?m)^  - pwsh: \|\r?\n(?<body>(?: {6}[^\r\n]*\r?\n|[ \t]*\r?\n)*)^    displayName: 'Validate and lint PowerShell source'")
     Assert-True $step.Success 'The validation step must be present.'
@@ -98,20 +99,31 @@ try {
     finally {
         foreach ($name in $old.Keys) { [Environment]::SetEnvironmentVariable($name, $old[$name]) }
     }
-    $discovery = & $build @buildArguments -BuildSpec '**/*' -TemplateFilesPath $helper 6>&1 | Out-String
-    Assert-True ($discovery -match 'Found 4 PowerShell source file\(s\)') 'Broad masks must select PowerShell sources and exclude helper.'
+    $broad = & $build @buildArguments -BuildSpec '**/*' -TemplateFilesPath $helper 6>&1 | Out-String
+    Assert-True ($broad -match 'Found 5 PowerShell source file\(s\)' -and
+        $broad -notmatch 'data\.txt|hidden\.ps1') 'Broad masks must exclude non-PowerShell files and the helper checkout.'
+    $discovery = & $build @buildArguments -BuildSpec "**/*.psm1`n**/*.psd1`nroot.ps1`n**/!+*" -TemplateFilesPath $helper 6>&1 | Out-String
+    Assert-True ($discovery -match 'Found 4 PowerShell source file\(s\)') 'Masks must select the intended PowerShell sources.'
     $line = ($discovery -split '\r?\n' | Where-Object { $_ -like '##vso[[]task.setvariable variable=almguruPowerShellCopyPatterns]*' }) -join ''
-    $patterns = $line.Substring($line.IndexOf(']') + 1).Replace('%0A', "`n").Replace('%0D', "`r").Replace('%25', '%')
+    Assert-True ($line -match '%AZP250A') 'Percent signs must use the Azure Pipelines logging-command escape.'
+    $patterns = $line.Substring($line.IndexOf(']') + 1).Replace('%0A', "`n").Replace('%0D', "`r").Replace('%AZP25', '%')
     Assert-True (@($patterns -split "`n").Count -eq 4 -and ($patterns -split "`n") -contains 'root.ps1' -and
         ($patterns -split "`n") -contains 'nested/module.psm1' -and
         ($patterns -split "`n") -contains 'nested/settings.psd1' -and
-        ($patterns -split "`n") -contains 'special[ ][[]bracket[]]/[!][+][ ][[]ok[]].ps1' -and
-        $patterns -notmatch 'data\.txt|hidden\.ps1') 'Copy patterns must contain exactly the validated source files with glob metacharacters escaped.'
+        ($patterns -split "`n") -contains 'special[ ][[]bracket[]]/@(!)[+][ ][[]ok[]]%0A.ps1' -and
+        $patterns -notmatch 'data\.txt|hidden\.ps1|x[[]') 'Copy patterns must contain exactly the validated source files with glob metacharacters escaped.'
     $empty = & $build @buildArguments -BuildSpec '' 6>&1 | Out-String
     Assert-True ($empty -match 'almguruPowerShellHasSource\]false') 'Explicit blank masks must skip existing sources.'
     $parentHelper = & $build @buildArguments -BuildSpec $masks `
         -TemplateFilesPath $root -AnalyzerSeverity 'Error' 6>&1 | Out-String
-    Assert-True ($parentHelper -match 'Found 6 PowerShell source file\(s\)') 'An ancestor helper path must not exclude the consumer checkout.'
+    Assert-True ($parentHelper -match 'Found 7 PowerShell source file\(s\)') 'An ancestor helper path must not exclude the consumer checkout.'
+    Write-Fixture 'case/Foo.ps1' 'Write-Output "upper"'
+    if (-not (Test-Path -LiteralPath (Join-Path $source 'case/foo.ps1'))) {
+        Write-Fixture 'case/foo.ps1' 'Write-Output "lower"'
+        $cases = & $build @buildArguments -BuildSpec "**/Foo.ps1`n**/foo.ps1" 6>&1 | Out-String
+        Assert-True ($cases -match 'Found 2 PowerShell source file\(s\)' -and
+            $cases -cmatch 'case/Foo\.ps1' -and $cases -cmatch 'case/foo\.ps1') 'Case-distinct paths must both be retained and overlapping masks deduplicated.'
+    }
     Assert-Fails { & $build @buildArguments -BuildSpec $masks -ArtifactName '..' } 'Unsafe destination must fail.'
     if (-not $IsWindows) {
         $null = New-Item -ItemType SymbolicLink -Path (Join-Path $source 'link.ps1') -Target (Join-Path $source 'root.ps1')

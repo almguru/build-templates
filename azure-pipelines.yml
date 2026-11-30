@@ -483,13 +483,14 @@ stages:
               $fixture = Join-Path $env:BUILD_SOURCESDIRECTORY 'powershell-copy-fixture/special [bracket]'
               $null = New-Item -ItemType Directory -Path $fixture -Force
               Set-Content -LiteralPath (Join-Path $fixture '!+ [ok]%0A.ps1') -Value 'Write-Output "fixture"'
+              Set-Content -LiteralPath (Join-Path $fixture 'x+ [ok]%0A.ps1') -Value 'Write-Output "unselected sibling"'
               Set-Content -LiteralPath (Join-Path $fixture 'asset.txt') -Value 'not a PowerShell source'
             displayName: 'Create copy pattern fixture'
           - template: pipelines/lib/build-powershell.yml
             parameters:
               templateRepositoryResourceName: 'self'
               templateRepositoryLocalPath: 's'
-              buildSpec: 'powershell-copy-fixture/**/*'
+              buildSpec: 'powershell-copy-fixture/**/!+*'
               testFiles: '**/no-such-test-file.Tests.ps1'
               artifactName: 'PowerShellGlobFixture'
               scriptAnalyzerSeverity:
@@ -506,7 +507,8 @@ stages:
               }
               $fixtureOutput = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellGlobFixture/powershell-copy-fixture/special [bracket]'
               if (-not (Test-Path -LiteralPath (Join-Path $fixtureOutput '!+ [ok]%0A.ps1')) -or
-                  (Test-Path -LiteralPath (Join-Path $fixtureOutput 'asset.txt'))) {
+                  (Test-Path -LiteralPath (Join-Path $fixtureOutput 'asset.txt')) -or
+                  (Test-Path -LiteralPath (Join-Path $fixtureOutput 'x+ [ok]%0A.ps1'))) {
                   throw 'CopyFiles did not preserve the validated PowerShell file selection.'
               }
               & "$(almguruTemplateFilesPath)/scripts/Install-PesterRuntime.ps1" -Version '5.7.1'

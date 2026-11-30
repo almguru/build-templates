@@ -66,7 +66,9 @@ $sourceFiles = @(
             Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1') }
     }
 )
-$sourceFiles = @($sourceFiles | Sort-Object FullName -Unique)
+$pathComparer = if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
+$seenPaths = [Collections.Generic.HashSet[string]]::new($pathComparer)
+$sourceFiles = @($sourceFiles | Where-Object { $seenPaths.Add($_.FullName) })
 if ($sourceFiles.Count -eq 0) {
     Write-Host 'No PowerShell source files found; skipping lint and staging.'
     Write-Host '##vso[task.setvariable variable=almguruPowerShellHasSource]false'
@@ -139,9 +141,10 @@ $patterns = foreach ($file in $sourceFiles) {
         param($match)
         if ($match.Value -eq '[') { '[[]' }
         elseif ($match.Value -eq ']') { '[]]' }
+        elseif ($match.Value -eq '!') { '@(!)' }
         else { '[' + $match.Value + ']' }
     })
 }
-$copyPatterns = ($patterns -join "`n").Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+$copyPatterns = ($patterns -join "`n").Replace('%', '%AZP25').Replace("`r", '%0D').Replace("`n", '%0A')
 Write-Host "##vso[task.setvariable variable=almguruPowerShellCopyPatterns]$copyPatterns"
 Write-Host '##vso[task.setvariable variable=almguruPowerShellHasSource]true'
