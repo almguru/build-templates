@@ -5,7 +5,7 @@
     Adapts the shared test executor's positional arguments to Pester configuration.
     Keeps the caller's Az PowerShell session or Azure CLI environment and writes a unique
     NUnit report before returning an exit code to the executor. Exit code 11
-    indicates a filtered-out file; configure the executor's NoTestsExitCode to 11.
+    indicates a file with no executed tests; configure the executor's NoTestsExitCode to 11.
 .PARAMETER TestFile
     Test script selected by Invoke-TestRunner.ps1.
 .PARAMETER OutputFormat
@@ -120,16 +120,11 @@ $configuration.TestResult.OutputPath = Join-Path $ResultsDirectory "$pathHash.pe
 $result = Invoke-Pester -Configuration $configuration
 if ($null -eq $result -or $result.Result -eq 'Failed' -or $result.FailedCount -gt 0 -or
     $result.FailedContainersCount -gt 0 -or $result.FailedBlocksCount -gt 0) {
-    Write-Host "##vso[task.logissue type=error]Pester failed or executed no tests in '$TestFile'."
+    Write-Host "##vso[task.logissue type=error]Pester failed in '$TestFile'."
     exit 1
 }
 if (($result.PassedCount + $result.FailedCount) -eq 0) {
-    if ($result.TotalCount -gt 0 -and
-        ($options.TagFilter.Count -gt 0 -or $options.ExcludeTagFilter.Count -gt 0 -or $options.FullNameFilter.Count -gt 0)) {
-        Write-Host "Pester filters selected no tests in '$TestFile'."
-        exit 11
-    }
-    Write-Host "##vso[task.logissue type=error]Pester executed no tests in '$TestFile'."
-    exit 1
+    Write-Host "Pester executed no tests in '$TestFile'."
+    exit 11
 }
 exit 0

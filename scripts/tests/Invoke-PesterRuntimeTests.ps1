@@ -48,7 +48,8 @@ function Invoke-Case {
         [int]$ExpectedExit = 0,
         [string]$ExpectedError = '',
         [string]$Command = $adapter,
-        [string]$ReportArguments = "NUnitXml $PesterVersion"
+        [string]$ReportArguments = "NUnitXml $PesterVersion",
+        [int]$NoTestsExitCode = 11
     )
     $results = Join-Path $root "results-$checks"
     $global:LASTEXITCODE = 0
@@ -56,7 +57,7 @@ function Invoke-Case {
     try {
         $output = & $executor -SearchPath (Join-Path $root 'input') -FilePattern $Pattern `
             -ResultsDirectory $results -AdditionalArguments $Arguments `
-            -TestRunnerCommand $Command -TestResultsArguments $ReportArguments -NoTestsExitCode 11 6>&1
+            -TestRunnerCommand $Command -TestResultsArguments $ReportArguments -NoTestsExitCode $NoTestsExitCode 6>&1
     }
     catch {
         $caught = $_
@@ -112,10 +113,10 @@ Describe 'Runtime context' {
     $null = Invoke-Case '**/*.Tests.ps1' '-TagFilter Smoke -TagFilter Slow -Output Minimal'
     $null = Invoke-Case '**/*.Tests.ps1' '-FullNameFilter "Runtime context.keeps the authenticated host context"'
     $null = Invoke-Case '**/*.Tests.ps1' "-FullNameFilter 'Runtime context.keeps the authenticated host context'"
-    $null = Invoke-Case '**/*.Tests.ps1' '-FullNameFilter "Runtime context.missing name"' -ExpectedExit 11
-    $null = Invoke-Case '**/*.Tests.ps1' '-TagFilter Missing' -ExpectedExit 11
-    $null = Invoke-Case 'Root.Tests.ps1' '-ExcludePath "**/Root.Tests.ps1"' -ExpectedExit 11
-    $null = Invoke-Case 'Root.Tests.ps1' '-ExcludePath "**\Root.Tests.ps1"' -ExpectedExit 11
+    $null = Invoke-Case '**/*.Tests.ps1' '-FullNameFilter "Runtime context.missing name"'
+    $null = Invoke-Case '**/*.Tests.ps1' '-TagFilter Missing'
+    $null = Invoke-Case 'Root.Tests.ps1' '-ExcludePath "**/Root.Tests.ps1"'
+    $null = Invoke-Case 'Root.Tests.ps1' '-ExcludePath "**\Root.Tests.ps1"'
     $null = Invoke-Case '**/*.Tests.ps1' '-ExcludePath "**/nested directory/*" -Output Minimal'
     $null = Invoke-Case '**/*.Tests.ps1' '-ExcludePath "**\nested directory\*" -Output Minimal'
     $null = Invoke-Case 'Root.Tests.ps1' '-Configuration arbitrary' -ExpectedError 'Unsupported Pester option'
@@ -125,7 +126,7 @@ Describe 'Runtime context' {
     $null = Invoke-Case 'Root.Tests.ps1' '-TagFilter Smoke,,Slow' -ExpectedError 'requires nonempty values'
     $null = Invoke-Case 'Root.Tests.ps1' '-FullNameFilter "unterminated' -ExpectedError 'Unterminated quote'
     $null = Invoke-Case 'Root.Tests.ps1' -ReportArguments 'NUnitXml 99.0.0' -ExpectedError 'no valid module'
-    $null = Invoke-Case 'Missing.Tests.ps1' -ExpectedExit 10
+    $null = Invoke-Case 'Missing.Tests.ps1'
     $null = Invoke-Case 'Root.Tests.ps1' -ReportArguments 'NUnitXml 4.10.1' -ExpectedError 'Pester 5 or newer'
 
     $wrapper = Write-Fixture 'Task-Wrapper.ps1' @'
@@ -158,9 +159,19 @@ exit $LASTEXITCODE
         Replace('$(runtimeResultsArguments)', '$ReportArguments')
     $acceptanceTemplate = Get-Content -LiteralPath (Join-Path $scriptsPath '../pipelines/lib/run-acceptance-tests.yml') -Raw
     Assert-True ($acceptanceTemplate.Contains('template: run-pester-tests.yml')) 'Acceptance tests must use the shared Pester template.'
+    foreach ($resultTemplate in @($template, $acceptanceTemplate)) {
+        Assert-True ($resultTemplate.Contains('almguruTestRunnerNoTests]false') -and
+            $resultTemplate.Contains("ne(variables.almguruTestRunnerNoTests, 'true')") -and
+            $resultTemplate.Contains('failTaskOnMissingResultsFiles: true')) 'Each suite must reset the skip flag, suppress no-test publication, and fail for missing expected reports.'
+    }
     Assert-True ($acceptanceTemplate -match "(?m)- name: 'pester'\r?\n(?:[ \t]*#[^\r\n]*\r?\n)*[ \t]*runCmd: ''") 'Acceptance Pester setup must not reference the template checkout before the shared runner checks it out.'
     $buildTemplate = Get-Content -LiteralPath (Join-Path $scriptsPath '../pipelines/lib/build-powershell.yml') -Raw
     Assert-True ($buildTemplate.Contains('template: run-pester-tests.yml')) 'PowerShell builds must use the shared Pester template.'
+    Assert-True ($buildTemplate -notmatch '(?m)^\s+- name: environment\s*$' -and
+        $buildTemplate -notmatch 'parameters\.environment') 'PowerShell unit builds must not expose or forward an environment parameter.'
+    Assert-True ($template -match '(?m)^\s+- name: environment\s*$' -and
+        $acceptanceTemplate -match '(?m)^\s+- name: environment\s*$' -and
+        $acceptanceTemplate -match 'parameters\.environment') 'Pester and acceptance templates must retain environment configuration.'
     Assert-True ($buildTemplate.Contains("testRunTitle: 'Unit Tests (PowerShell)'")) 'PowerShell unit tests must use the technology-qualified run title.'
     $dotnetTemplate = Get-Content -LiteralPath (Join-Path $scriptsPath '../pipelines/lib/build-dotnet.yml') -Raw
     Assert-True ([regex]::Matches($dotnetTemplate, "testRunTitle: 'Unit Tests \(\.NET\)'").Count -eq 2) 'Both .NET unit-test execution modes must use the technology-qualified run title.'
@@ -174,6 +185,11 @@ Import-Module "$FixtureRoot/AcceptanceContextFixture.psm1" -Global
         -FixtureRoot $root -Pattern '**/*.Tests.ps1' -Command $adapter -ReportArguments "NUnitXml $PesterVersion" 6>&1
     Assert-True ($LASTEXITCODE -eq 0) "Azure PowerShell-style inline execution lost session state or arguments: $wrapperOutput"
     Assert-True (@(Get-ChildItem -LiteralPath (Join-Path $root 'Azure PowerShell results') -Filter '*.pester.xml').Count -eq 2) 'Azure PowerShell executor must publish both reports.'
+    $checks++
+
+    $wrapperOutput = & pwsh -NoProfile -File $azurePowerShellWrapper -ScriptsPath $scriptsPath `
+        -FixtureRoot $root -Pattern 'Missing.Tests.ps1' -Command $adapter -ReportArguments "NUnitXml $PesterVersion" 6>&1
+    Assert-True ($LASTEXITCODE -eq 0 -and ($wrapperOutput -join "`n") -match 'almguruTestRunnerNoTests\]true') 'Azure PowerShell wrapper must skip missing tests.'
     $checks++
 
     $env:PESTER_CONTEXT_VALUE = 'pipeline context'
@@ -193,12 +209,19 @@ Import-Module "$FixtureRoot/AcceptanceContextFixture.psm1" -Global
     $wrapperOutput = & pwsh -NoProfile -File $azurePowerShellWrapper -ScriptsPath $scriptsPath `
         -FixtureRoot $root -Pattern 'failing/*.Tests.ps1' -Command $adapter -ReportArguments "NUnitXml $PesterVersion" 6>&1
     Assert-True ($LASTEXITCODE -eq 1) "Azure PowerShell executor must propagate failing tests: $wrapperOutput"
+    Assert-True (($wrapperOutput -join "`n") -match 'almguruTestRunnerNoTests\]false') 'A run with files must reset the previous no-tests result.'
     $checks++
     $null = Invoke-Case '**/*.Tests.ps1' '-TagFilter Smoke -ExcludePath "**/failing/*" "**/discovery/*" "**/empty/*"'
     $null = Invoke-Case 'failing/*.Tests.ps1' -ExpectedExit 1
     $null = Invoke-Case 'discovery/*.Tests.ps1' -ExpectedExit 1
-    $null = Invoke-Case 'empty/*.Tests.ps1' -ExpectedExit 1
-    $null = Invoke-Case 'empty/*.Tests.ps1' '-TagFilter Smoke' -ExpectedExit 1
+    $null = Invoke-Case 'empty/*.Tests.ps1'
+    $null = Invoke-Case 'empty/*.Tests.ps1' '-TagFilter Smoke'
+    $noTestsRunner = Write-Fixture 'No-Tests-Runner.ps1' 'exit 8'
+    $null = Invoke-Case 'Root.Tests.ps1' -Command $noTestsRunner -NoTestsExitCode 8
+    $noTestsOutput = & $executor -SearchPath (Join-Path $root 'input') -FilePattern 'Root.Tests.ps1' `
+        -ResultsDirectory (Join-Path $root 'no-dotnet-results') -TestRunnerCommand $noTestsRunner `
+        -TestResultsArguments '--report-trx --results-directory' -NoTestsExitCode 8 6>&1
+    Assert-True ($LASTEXITCODE -eq 0 -and ($noTestsOutput -join "`n") -match 'almguruTestRunnerNoTests\]true') 'A .NET no-tests exit must skip result publication.'
     $results = Invoke-Case '**/*.Tests.ps1' -ExpectedExit 1
     Assert-True (@(Get-ChildItem -LiteralPath $results -Filter '*.pester.xml').Count -eq 7) 'Execution must continue after failing files.'
 
@@ -220,7 +243,7 @@ exit 0
     $null = Invoke-Case '**/*[Tt]ests.dll' -Command $capture -ReportArguments '--report-trx --results-directory'
     $null = Invoke-Case 'bin/[A-Z]ample.Tests.dll' -Command $capture -ReportArguments '--report-trx --results-directory'
     $null = Invoke-Case 'bin/[Ss]ample.[Tt]ests.dll' -Command $capture -ReportArguments '--report-trx --results-directory'
-    $null = Invoke-Case '**/*[Xx]ests.dll' -ExpectedExit 10 -Command $capture -ReportArguments '--report-trx --results-directory'
+    $null = Invoke-Case '**/*[Xx]ests.dll' -Command $capture -ReportArguments '--report-trx --results-directory'
 
     $nativeInput = Write-Fixture 'input/native/Native.Tests.ps1' @'
 param([Parameter(ValueFromRemainingArguments)] [string[]]$Values)

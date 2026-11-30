@@ -7,7 +7,7 @@ This directory contains reusable Azure DevOps YAML pipeline templates for common
 | Template | Purpose | Key Features |
 |----------|---------|--------------|
 | [build-dotnet.yml](#build-dotnet-template) | Build, test, and publish .NET projects | Multi-framework support, code signing, test coverage reporting |
-| [build-powershell.yml](#build-powershell-template) | Lint, test, and package PowerShell scripts and modules | PSScriptAnalyzer, shared Pester execution, pipeline artifacts |
+| [build-powershell.yml](#build-powershell-template) | Lint, test, and stage PowerShell scripts and modules | PSScriptAnalyzer, shared Pester execution, artifact staging |
 | [azure-cli.yml](#azure-cli-template) | Execute Azure CLI commands | Multi-script support, configurable environments |
 | [azure-powershell.yml](#azure-powershell-template) | Execute Az PowerShell scripts | Service-connection authentication, inline/file scripts, configurable Az versions |
 | [bicep-deploy.yml](#bicep-deploy-template) | Deploy Azure Bicep templates | Multi-scope deployment, automatic output variables |
@@ -191,7 +191,7 @@ For projects requiring VSTest runner instead of Microsoft Testing Platform:
 
 **Location:** `pipelines/lib/build-powershell.yml`
 
-Validates and lints a PowerShell script or module, runs Pester unit tests, and publishes the selected source as a pipeline artifact. Since PowerShell is interpreted, validation and linting take the place of a compile step. By default, PSScriptAnalyzer errors and warnings fail the build; callers can select the severities with `scriptAnalyzerSeverity`. Module manifests in the build path are identified by their `ModuleVersion` metadata and validated.
+Validates and lints PowerShell scripts and modules, runs Pester unit tests, and stages the selected sources. Since PowerShell is interpreted, validation and linting take the place of a compile step. By default, PSScriptAnalyzer errors and warnings fail the build; callers can select the severities with `scriptAnalyzerSeverity`. Module manifests in the build path are identified by their `ModuleVersion` metadata and validated.
 
 Pester tests run through `run-pester-tests.yml`, which is also used by the acceptance-test template. Unit and acceptance test suites therefore share runtime installation, authentication-aware execution, filtering, and NUnit result publishing.
 
@@ -203,17 +203,20 @@ The template also converts PSScriptAnalyzer findings to SARIF and publishes them
 |-----------|------|---------|-------------|
 | `templateRepositoryResourceName` | string | `'almguru-templates'` | Repository alias containing the shared Pester runner scripts; use `self` when those scripts are in the current repository |
 | `templateRepositoryLocalPath` | string | `''` | Optional checkout path for the shared Pester runner scripts; defaults to the resource name |
-| `buildSpec` | string | `''` | Required path, relative to `$(Build.SourcesDirectory)`, to a PowerShell file or directory to lint and publish |
+| `buildSpec` | string | `**/*.ps1`, `**/*.psm1`, `**/*.psd1` | Newline-separated include globs relative to `$(Build.SourcesDirectory)` |
 | `testFiles` | string | `'**/*.Tests.ps1'` | Pester test-file glob relative to `$(Build.SourcesDirectory)` |
 | `pesterVersion` | string | `'latest'` | Latest stable Pester or an exact stable version, 5 or newer |
 | `scriptAnalyzerSeverity` | object | `['Error', 'Warning']` | PSScriptAnalyzer severities that fail the build |
 | `unitTestArguments` | string | `''` | Supported Pester options forwarded to the shared acceptance-test runner |
-| `artifactName` | string | `'PowerShell'` | Name of the published pipeline artifact |
+| `artifactName` | string | `'PowerShell'` | Relative output folder under `$(Build.ArtifactStagingDirectory)` |
 | `beforeBuildSteps` | stepList | `[]` | Custom steps before validation and linting |
 | `beforeTestsSteps` | stepList | `[]` | Custom steps before Pester unit tests |
-| `environment` | object | `{}` | Environment variables passed to Pester tests |
 
-The template uses `$(Build.SourcesDirectory)` for source validation and packaging, and the shared Pester runner uses the standard `s` checkout path. `templateRepositoryResourceName` normally uses the documented `almguru-templates` repository alias; set it to `self` when the helper scripts are in the current repository. `templateRepositoryLocalPath` is only needed when the helper repository is checked out at a non-default path. `buildSpec` must identify a script file or a directory containing PowerShell source files. The template copies that file or directory's contents into the `powershell` artifact staging folder and publishes it only after linting and tests succeed.
+The template uses `$(Build.SourcesDirectory)` as the consumer checkout; explicitly check out `self` to `s` when using multiple repositories. `templateRepositoryResourceName` normally uses `almguru-templates`; set it to `self` when helper scripts are in the consumer repository. Set `templateRepositoryLocalPath` for a non-default helper checkout.
+
+`buildSpec` selects matching `.ps1`, `.psm1`, and `.psd1` files, preserving their paths relative to the consumer root; `**/` includes root files. A separate nested helper checkout is excluded. If no sources match, linting and staging are skipped. If no tests match, Pester execution and result publishing are skipped. Paths must stay inside their respective roots and symbolic-link build paths are rejected. The output is staged under `$(Build.ArtifactStagingDirectory)/${{ parameters.artifactName }}`; the caller handles artifact publishing.
+
+Build and test hooks run before their respective discovery phases. Tool installation may run even when no files match; tests are discovered independently of source files.
 
 ### Usage Example
 
@@ -223,11 +226,22 @@ steps:
     path: s
   - template: pipelines/lib/build-powershell.yml@almguru-templates
     parameters:
-      buildSpec: 'src/MyModule'
+      buildSpec: |
+        src/MyModule/**/*.ps1
+        src/MyModule/**/*.psm1
+        src/MyModule/**/*.psd1
       testFiles: 'tests/**/*.Tests.ps1'
       pesterVersion: '5.7.1'
       artifactName: 'MyPowerShellModule'
       unitTestArguments: '-TagFilter Unit -Output Detailed'
+```
+
+For an optional repository-wide build:
+
+```yaml
+  - template: pipelines/lib/build-powershell.yml@almguru-templates
+    parameters:
+      artifactName: 'PowerShell'
 ```
 
 ## Shared Pester Tests Template
@@ -254,8 +268,10 @@ Shared Pester lifecycle used by `build-powershell.yml` and the Pester runtime in
 | `beforeTestsSteps` | stepList | `[]` | Custom steps before Pester runs |
 | `afterTestsSteps` | stepList | `[]` | Custom steps after result publishing |
 | `environment` | object | `{}` | Environment variables passed to the test process |
+| `excludePath` | string | `''` | Optional helper directory excluded from test discovery |
 
 `run-acceptance-tests.yml` performs acceptance-specific setup such as Key Vault retrieval before calling this template. `build-powershell.yml` calls it directly for unit tests.
+When no test files match or no tests are selected, the test run succeeds without publishing results. Actual test and discovery failures remain fatal.
 
 ## Azure CLI Template
 
@@ -773,8 +789,8 @@ distinct path-derived `*.pester.xml` NUnit report in a fresh per-invocation
 subdirectory of `$(Agent.TempDirectory)`. Both execution and publication use
 `$(runtimeResultsDirectory)`, so later suites do not republish earlier reports.
 Shared cross-file fixtures are not supported. Files excluded by filters do not
-fail a suite that executes other tests; an entirely filtered-out suite fails.
-Empty suites, discovery errors, and failing tests also fail execution. Reports
+fail a suite that executes other tests; an entirely filtered-out or empty suite succeeds.
+Discovery errors and failing tests still fail execution. Reports
 are published using the existing `PublishTestResults@2` step even when tests fail.
 
 #### Pester with Authenticated Az PowerShell (Default)

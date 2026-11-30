@@ -408,7 +408,7 @@ stages:
             path: 's'
 
           - pwsh: |
-              $stagingPath = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'powershell'
+              $stagingPath = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellRepository'
               $null = New-Item -ItemType Directory -Path $stagingPath -Force
               Set-Content -LiteralPath (Join-Path $stagingPath 'stale.txt') -Value 'must not be published'
             displayName: 'Seed stale PowerShell staging content'
@@ -417,8 +417,7 @@ stages:
             parameters:
               templateRepositoryResourceName: 'self'
               templateRepositoryLocalPath: 's'
-              buildSpec: '.'
-              testFiles: '**/*.Tests.ps1'
+              testFiles: 'src/Sample.PowerShell.Tests/**/*.Tests.ps1'
               pesterVersion: '5.7.1'
               beforeBuildSteps:
                 - pwsh: |
@@ -435,19 +434,86 @@ stages:
                 - 'Error'
               unitTestArguments: '-ExcludeTagFilter Slow'
               artifactName: 'PowerShellRepository'
-              environment:
-                PESTER_CONTEXT_VALUE: 'pipeline context'
-                PESTER_CONTEXT_VERSION: '5.7.1'
 
           - pwsh: |
-              $staleFile = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'powershell/stale.txt'
+              $staleFile = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellRepository/stale.txt'
               if (Test-Path -LiteralPath $staleFile) {
                   throw 'The PowerShell artifact contains stale content from an earlier template invocation.'
               }
-              if (-not (Test-Path -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'powershell/pipelines/lib/build-powershell.yml'))) {
-                  throw 'The PowerShell artifact does not contain the selected repository source.'
+              if (-not (Test-Path -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellRepository/scripts/Invoke-TestRunner.ps1'))) {
+                  throw 'The PowerShell artifact does not contain a matching repository source.'
               }
             displayName: 'Verify clean PowerShell artifact staging'
+
+      - job: OptionalPowerShellBuild
+        displayName: 'Verify optional PowerShell builds'
+        steps:
+          - checkout: self
+            path: 's'
+          - template: pipelines/lib/build-powershell.yml
+            parameters:
+              templateRepositoryResourceName: 'self'
+              templateRepositoryLocalPath: 's'
+              buildSpec: ''
+              testFiles: '**/no-such-test-file.Tests.ps1'
+              artifactName: 'blank-source'
+          - template: pipelines/lib/build-powershell.yml
+            parameters:
+              templateRepositoryResourceName: 'self'
+              templateRepositoryLocalPath: 's'
+              buildSpec: '**/no-such-source-file.ps1'
+              testFiles: '**/no-such-test-file.Tests.ps1'
+              artifactName: 'no-source'
+              beforeBuildSteps:
+                - pwsh: Write-Host 'No-source build hook ran.'
+              beforeTestsSteps:
+                - pwsh: Write-Host 'No-source test hook ran.'
+          - template: pipelines/lib/build-powershell.yml
+            parameters:
+              templateRepositoryResourceName: 'self'
+              templateRepositoryLocalPath: 's'
+              buildSpec: 'src/Sample.PowerShell.Tests/*.ps1'
+              testFiles: '**/no-such-test-file.Tests.ps1'
+              artifactName: 'PowerShellOptional'
+              scriptAnalyzerSeverity:
+                - 'Error'
+              beforeTestsSteps:
+                - pwsh: Write-Host 'No-test hook ran.'
+          - pwsh: |
+              $fixture = Join-Path $env:BUILD_SOURCESDIRECTORY 'powershell-copy-fixture/special [bracket]'
+              $null = New-Item -ItemType Directory -Path $fixture -Force
+              Set-Content -LiteralPath (Join-Path $fixture '!+ [ok]%0A.ps1') -Value 'Write-Output "fixture"'
+              Set-Content -LiteralPath (Join-Path $fixture 'x+ [ok]%0A.ps1') -Value 'Write-Output "unselected sibling"'
+              Set-Content -LiteralPath (Join-Path $fixture 'asset.txt') -Value 'not a PowerShell source'
+            displayName: 'Create copy pattern fixture'
+          - template: pipelines/lib/build-powershell.yml
+            parameters:
+              templateRepositoryResourceName: 'self'
+              templateRepositoryLocalPath: 's'
+              buildSpec: 'powershell-copy-fixture/**/!+*'
+              testFiles: '**/no-such-test-file.Tests.ps1'
+              artifactName: 'PowerShellGlobFixture'
+              scriptAnalyzerSeverity:
+                - 'Error'
+          - pwsh: |
+              if (Test-Path (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'no-source')) {
+                  throw 'No-source build created a staging directory.'
+              }
+              if (Test-Path (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'blank-source')) {
+                  throw 'Blank-source build created a staging directory.'
+              }
+              if (-not (Test-Path (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellOptional/src/Sample.PowerShell.Tests/Sample.PowerShell.Tests.ps1'))) {
+                  throw 'Optional build did not preserve the source-relative path.'
+              }
+              $fixtureOutput = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellGlobFixture/powershell-copy-fixture/special [bracket]'
+              if (-not (Test-Path -LiteralPath (Join-Path $fixtureOutput '!+ [ok]%0A.ps1')) -or
+                  (Test-Path -LiteralPath (Join-Path $fixtureOutput 'asset.txt')) -or
+                  (Test-Path -LiteralPath (Join-Path $fixtureOutput 'x+ [ok]%0A.ps1'))) {
+                  throw 'CopyFiles did not preserve the validated PowerShell file selection.'
+              }
+              & "$(almguruTemplateFilesPath)/scripts/Install-PesterRuntime.ps1" -Version '5.7.1'
+              & "$(almguruTemplateFilesPath)/scripts/tests/Invoke-PowerShellBuildTests.ps1" -PesterVersion '5.7.1'
+            displayName: 'Verify optional build staging and regressions'
 
   # Test PowerShell scripts used by templates
   - stage: TestScripts
@@ -590,6 +656,28 @@ stages:
                         throw 'Sequential suite reports were mixed or overwritten.'
                     }
                   displayName: 'Verify sequential suite report isolation'
+
+          - ${{ each runtime in split('pester,dotnet', ',') }}:
+              - template: pipelines/lib/run-acceptance-tests.yml
+                parameters:
+                  repositoryResourceName: 'self'
+                  repositoryLocalPath: 's'
+                  environmentName: 'TemplateTests'
+                  runtimeType: ${{ runtime }}
+                  artifactName: 'pester-tests'
+                  files: '**/no-such-test-file.*'
+                  suiteName: 'No matching ${{ runtime }} tests'
+                  afterTestsSteps:
+                    - pwsh: |
+                        if ($env:ALMGURU_TEST_RUNNER_NO_TESTS -ne 'true') {
+                            throw 'Expected no-test result from the runner.'
+                        }
+                        if (@(Get-ChildItem -LiteralPath "$(runtimeResultsDirectory)" -File).Count -ne 0) {
+                            throw 'No-test run unexpectedly produced a report.'
+                        }
+                      displayName: 'Verify no-test acceptance run'
+                      env:
+                        ALMGURU_TEST_RUNNER_NO_TESTS: '$(almguruTestRunnerNoTests)'
 
           - template: pipelines/lib/run-pester-tests.yml
             parameters:
@@ -771,7 +859,7 @@ stages:
             parameters:
               templateRepositoryResourceName: 'self'
               templateRepositoryLocalPath: 's'
-              buildSpec: 'src/Sample.PowerShell'
+              buildSpec: 'src/Sample.PowerShell/**/*.ps1'
               testFiles: 'src/Sample.PowerShell.Tests/**/*.Tests.ps1'
 
           - template: pipelines/lib/run-acceptance-tests.yml

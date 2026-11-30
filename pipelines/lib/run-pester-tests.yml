@@ -80,6 +80,11 @@ parameters:
     type: object
     default: {}
 
+  # Optional helper checkout excluded from test discovery.
+  - name: excludePath
+    type: string
+    default: ''
+
 steps:
   - template: use-template-files.yml
     parameters:
@@ -104,6 +109,7 @@ steps:
           Remove-Item -Force
       $escapedResultsDirectory = $resultsDirectory.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
       Write-Host "##vso[task.setvariable variable=pesterResultsDirectory]$escapedResultsDirectory"
+      Write-Host '##vso[task.setvariable variable=almguruTestRunnerNoTests]false'
     displayName: 'Create Pester results directory'
     env:
       ALMGURU_PESTER_RESULTS_DIRECTORY: ${{ parameters.resultsDirectory }}
@@ -135,6 +141,7 @@ steps:
                       TestRunnerCommand = "$(almguruTemplateFilesPath)/scripts/Invoke-PesterRunner.ps1"
                       TestResultsArguments = "$(runtimeResultsArguments)"
                       NoTestsExitCode = 11
+                      ExcludePath = $env:ALMGURU_TEST_EXCLUDE_PATH
                   }
                   & "$(almguruTemplateFilesPath)/scripts/Invoke-TestRunner.ps1" @testRunnerArguments
                   exit $LASTEXITCODE
@@ -143,6 +150,7 @@ steps:
               environment:
                 ${{ insert }}: ${{ parameters.environment }}
                 ALMGURU_TEST_RUNNER_ARGUMENTS: ${{ parameters.arguments }}
+                ALMGURU_TEST_EXCLUDE_PATH: ${{ parameters.excludePath }}
 
       - ${{ if eq(parameters.azureTool, 'cli') }}:
           - template: azure-cli.yml
@@ -161,11 +169,13 @@ steps:
                   -TestRunnerCommand "$(almguruTemplateFilesPath)/scripts/Invoke-PesterRunner.ps1"
                   -TestResultsArguments "$(runtimeResultsArguments)"
                   -NoTestsExitCode 11
+                  -ExcludePath $env:ALMGURU_TEST_EXCLUDE_PATH
                 workingDirectory: '$(almguruTemplateFilesPath)'
                 displayName: 'Run Pester tests'
               environment:
                 ${{ insert }}: ${{ parameters.environment }}
                 ALMGURU_TEST_RUNNER_ARGUMENTS: ${{ parameters.arguments }}
+                ALMGURU_TEST_EXCLUDE_PATH: ${{ parameters.excludePath }}
 
   - ${{ if eq(parameters.azureSubscription, '') }}:
       - task: PowerShell@2
@@ -181,14 +191,16 @@ steps:
             -TestRunnerCommand "$(almguruTemplateFilesPath)/scripts/Invoke-PesterRunner.ps1"
             -TestResultsArguments "$(runtimeResultsArguments)"
             -NoTestsExitCode 11
+            -ExcludePath $env:ALMGURU_TEST_EXCLUDE_PATH
           pwsh: true
           workingDirectory: '$(almguruTemplateFilesPath)'
         env:
           ${{ insert }}: ${{ parameters.environment }}
           ALMGURU_TEST_RUNNER_ARGUMENTS: ${{ parameters.arguments }}
+          ALMGURU_TEST_EXCLUDE_PATH: ${{ parameters.excludePath }}
 
   - task: PublishTestResults@2
-    condition: succeededOrFailed()
+    condition: and(succeededOrFailed(), ne(variables.almguruTestRunnerNoTests, 'true'))
     inputs:
       testRunTitle: '${{ parameters.testRunTitle }}'
       searchFolder: '$(pesterResultsDirectory)'

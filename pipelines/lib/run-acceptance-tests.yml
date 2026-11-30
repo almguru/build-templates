@@ -186,7 +186,7 @@ parameters:
         resultsFormatName: 'VSTest'
         resultsFilePattern: '**/*.trx'
         resultsArguments: '--report-trx --results-directory'
-        noTestsExitCode: -1
+        noTestsExitCode: 8
         installSteps:
           # Install .NET SDK using the UseDotNet task. Because tool-specific variables are set after template evaluation,
           # it's not possible to use `runtimeXXX` variables in task's display name, but they can be used in parameters.
@@ -216,6 +216,7 @@ steps:
       $resultsDirectory = Join-Path $env:AGENT_TEMPDIRECTORY "acceptance-tests-$([guid]::NewGuid())"
       $null = New-Item -ItemType Directory -Path $resultsDirectory
       Write-Host "##vso[task.setvariable variable=runtimeResultsDirectory]$resultsDirectory"
+      Write-Host '##vso[task.setvariable variable=almguruTestRunnerNoTests]false'
     displayName: 'Create acceptance test results directory'
 
   - ${{ each tool in parameters.toolsConfiguration }}:
@@ -341,7 +342,7 @@ steps:
 
   - ${{ if ne(parameters.runtimeType, 'pester') }}:
       - task: PublishTestResults@2
-        condition: succeededOrFailed()
+        condition: and(succeededOrFailed(), ne(variables.almguruTestRunnerNoTests, 'true'))
         inputs:
           testRunTitle: "${{ replace(format('Acceptance Tests - [{0}] ({1})', parameters.suiteName, parameters.environmentName), ' []', '') }}"
           searchFolder: '$(runtimeResultsDirectory)'
