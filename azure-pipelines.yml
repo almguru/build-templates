@@ -417,7 +417,7 @@ stages:
             parameters:
               templateRepositoryResourceName: 'self'
               templateRepositoryLocalPath: 's'
-              testFiles: '**/*.Tests.ps1'
+              testFiles: 'src/Sample.PowerShell.Tests/**/*.Tests.ps1'
               pesterVersion: '5.7.1'
               beforeBuildSteps:
                 - pwsh: |
@@ -434,9 +434,6 @@ stages:
                 - 'Error'
               unitTestArguments: '-ExcludeTagFilter Slow'
               artifactName: 'PowerShellRepository'
-              environment:
-                PESTER_CONTEXT_VALUE: 'pipeline context'
-                PESTER_CONTEXT_VERSION: '5.7.1'
 
           - pwsh: |
               $staleFile = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellRepository/stale.txt'

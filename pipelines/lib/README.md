@@ -211,7 +211,6 @@ The template also converts PSScriptAnalyzer findings to SARIF and publishes them
 | `artifactName` | string | `'PowerShell'` | Relative output folder under `$(Build.ArtifactStagingDirectory)` |
 | `beforeBuildSteps` | stepList | `[]` | Custom steps before validation and linting |
 | `beforeTestsSteps` | stepList | `[]` | Custom steps before Pester unit tests |
-| `environment` | object | `{}` | Environment variables passed to Pester tests |
 
 The template uses `$(Build.SourcesDirectory)` as the consumer checkout; explicitly check out `self` to `s` when using multiple repositories. `templateRepositoryResourceName` normally uses `almguru-templates`; set it to `self` when helper scripts are in the consumer repository. Set `templateRepositoryLocalPath` for a non-default helper checkout.
 

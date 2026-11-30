@@ -44,10 +44,6 @@ parameters:
   - name: beforeTestsSteps
     type: stepList
     default: []
-  # Environment variables passed to Pester tests.
-  - name: environment
-    type: object
-    default: {}
 
 steps:
   - template: use-template-files.yml
@@ -92,7 +88,6 @@ steps:
       testRunTitle: 'Unit Tests (PowerShell)'
       arguments: ${{ parameters.unitTestArguments }}
       beforeTestsSteps: ${{ parameters.beforeTestsSteps }}
-      environment: ${{ parameters.environment }}
       excludePath: '$(almguruTemplateFilesPath)'
 
   - pwsh: |
