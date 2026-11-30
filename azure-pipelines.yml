@@ -40,12 +40,18 @@ stages:
             fetchTags: true # Ensure version source tags are available to GitVersion
             path: 's'
 
-          - task: gitversion-setup@4
+          - task: UseDotNet@2
+            displayName: 'Install .NET 11 SDK for GitVersion'
+            inputs:
+              packageType: 'sdk'
+              version: '11.x'
+
+          - task: gitversion-setup@5.0.0
             displayName: 'Install GitVersion'
             inputs:
-              versionSpec: '6.x'
+              versionSpec: '7.x'
 
-          - task: gitversion-execute@4
+          - task: gitversion-execute@5.0.0
             displayName: 'Calculate SemVer'
             inputs:
               targetPath: '$(Build.Repository.LocalPath)'
@@ -386,7 +392,6 @@ stages:
             parameters:
               buildSpec: 'src/Sample.slnx'
               testSpec: 'bin/**/*.Tests.dll'
-              versionSpec: '10.x'
               zipAfterPublish: false
               buildConfiguration: 'Release'
               buildAdditionalArguments: '--property:ContinuousIntegrationBuild=true'

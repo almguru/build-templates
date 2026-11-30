@@ -72,6 +72,7 @@ try {
     $values = @{
         BUILD_SOURCESDIRECTORY = $source
         BUILD_ARTIFACTSTAGINGDIRECTORY = $staging
+        AGENT_TEMPDIRECTORY = $root
         ALMGURU_BUILD_SPEC = 'root.ps1'
         ALMGURU_ARTIFACT_NAME = 'PowerShell'
         ALMGURU_SCRIPT_ANALYZER_SEVERITY = 'Error,Warning'
@@ -85,10 +86,14 @@ try {
         }
         $stepOutput = & $stepScript 6>&1 | Out-String
         Assert-True ($stepOutput -match 'almguruPowerShellCopyPatterns\]root\.ps1' -and
-            $stepOutput -match 'almguruPowerShellHasSource\]true') 'The template step must invoke validation with the configured source.'
+            $stepOutput -match 'almguruPowerShellHasSource\]true' -and
+            $stepOutput -match 'powershellSarifGenerated\]true' -and
+            (Test-Path -LiteralPath (Join-Path $root 'powershell-sarif/psscriptanalyzer.sarif'))) 'The template step must validate and create a SARIF report.'
         [Environment]::SetEnvironmentVariable('ALMGURU_BUILD_SPEC', '')
         $stepOutput = & $stepScript 6>&1 | Out-String
-        Assert-True ($stepOutput -match 'almguruPowerShellHasSource\]false') 'The template step must forward a blank selection.'
+        Assert-True ($stepOutput -match 'almguruPowerShellHasSource\]false' -and
+            $stepOutput -match 'powershellSarifGenerated\]false' -and
+            $stepOutput -notmatch 'powershellSarifGenerated\]true') 'The template step must skip a blank selection and reset SARIF publication.'
     }
     finally {
         foreach ($name in $old.Keys) { [Environment]::SetEnvironmentVariable($name, $old[$name]) }
@@ -119,7 +124,10 @@ try {
     Write-Fixture 'bad.ps1' 'function Broken {'
     Assert-Fails { & $build @buildArguments -BuildSpec 'bad.ps1' -AnalyzerSeverity 'Error' } 'Analyzer syntax errors must fail.'
     Write-Fixture 'lint.ps1' 'Write-Host "lint failure"'
-    Assert-Fails { & $build @buildArguments -BuildSpec 'lint.ps1' -AnalyzerSeverity 'Warning' } 'Analyzer findings must fail.'
+    $failureSarif = Join-Path $root 'failure-sarif'
+    Assert-Fails { & $build @buildArguments -BuildSpec 'lint.ps1' -AnalyzerSeverity 'Warning' -SarifDirectory $failureSarif } 'Analyzer findings must fail.'
+    [string]$sarif = Get-Content -LiteralPath (Join-Path $failureSarif 'psscriptanalyzer.sarif') -Raw
+    Assert-True ($sarif -match 'PSAvoidUsingWriteHost') 'Analyzer findings must be reported to SARIF before failure.'
     Write-Fixture 'test/Fail.Tests.ps1' "Describe 'Failure' { It 'fails' { 1 | Should -Be 2 } }"
     $runner = Join-Path $scripts 'Invoke-TestRunner.ps1'
     $adapter = Join-Path $scripts 'Invoke-PesterRunner.ps1'

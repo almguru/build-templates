@@ -120,12 +120,12 @@ parameters:
   # .NET SDK version to install
   - name: versionSpec
     type: string
-    default: '10.x'
+    default: '11.x'
 
   # NuGet tool version to install
   - name: nuGetVersionSpec
     type: string
-    default: '7.x'
+    default: '8.x'
 
   # What to build - [<PROJECT | SOLUTION | FILE>...]
   - name: buildSpec
@@ -314,7 +314,7 @@ steps:
     - task: PublishTestResults@2
       condition: succeededOrFailed()
       inputs:
-        testRunTitle: 'Unit tests (.Net)'
+        testRunTitle: 'Unit Tests (.NET)'
         searchFolder: '$(Agent.TempDirectory)'
         testResultsFormat: 'VSTest'
         testResultsFiles: '**/*.trx'
@@ -343,7 +343,7 @@ steps:
           -- DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.Format=cobertura
           ${{ parameters.unitTestArguments }}
         publishTestResults: true
-        testRunTitle: 'Unit tests (.Net)'
+        testRunTitle: 'Unit Tests (.NET)'
 
   - ${{ if ne(parameters.signFiles, '') }}:
       - task: AzureKeyVault@2

@@ -16,6 +16,8 @@
     Comma-separated PSScriptAnalyzer severities that fail validation.
 .PARAMETER TemplateFilesPath
     Template checkout excluded from discovery when nested under the source root.
+.PARAMETER SarifDirectory
+    Optional directory in which to create a SARIF report of analyzer findings.
 .EXAMPLE
     ./scripts/Invoke-PowerShellValidation.ps1 -SourceDirectory ./src -ArtifactStagingDirectory ./artifacts
 #>
@@ -29,7 +31,8 @@ param(
     [string]$BuildSpec = "**/*.ps1`n**/*.psm1`n**/*.psd1",
     [string]$ArtifactName = 'PowerShell',
     [string]$AnalyzerSeverity = 'Error,Warning',
-    [string]$TemplateFilesPath = (Split-Path $PSScriptRoot -Parent)
+    [string]$TemplateFilesPath = (Split-Path $PSScriptRoot -Parent),
+    [string]$SarifDirectory = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -89,6 +92,7 @@ if ((Test-Path -LiteralPath $destination) -and -not (Test-Path -LiteralPath $des
 
 Write-Host "Found $($sourceFiles.Count) PowerShell source file(s)."
 Import-Module PSScriptAnalyzer -Force -ErrorAction Stop
+$findings = @(
 foreach ($file in $sourceFiles) {
     $tokens = $null
     $errors = $null
@@ -96,11 +100,25 @@ foreach ($file in $sourceFiles) {
     if ($errors.Count -gt 0) {
         throw "PowerShell parsing failed for '$($file.FullName)': $($errors -join '; ')"
     }
-    $findings = @(Invoke-ScriptAnalyzer -Path $file.FullName -Severity ($AnalyzerSeverity -split ','))
-    if ($findings.Count -gt 0) {
-        $findings | Format-Table -AutoSize | Out-String | Write-Host
-        throw "PSScriptAnalyzer reported $($findings.Count) issue(s)."
+    Invoke-ScriptAnalyzer -Path $file.FullName -Severity ($AnalyzerSeverity -split ',')
+}
+)
+if ($SarifDirectory) {
+    Import-Module ConvertToSARIF -RequiredVersion '1.0.0' -Force -ErrorAction Stop
+    $null = New-Item -ItemType Directory -Path $SarifDirectory -Force
+    $sarifPath = Join-Path $SarifDirectory 'psscriptanalyzer.sarif'
+    if (Test-Path -LiteralPath $sarifPath) { Remove-Item -LiteralPath $sarifPath -Force }
+    $findings | ConvertTo-SARIF -FilePath $sarifPath
+    if (-not (Test-Path -LiteralPath $sarifPath -PathType Leaf)) {
+        throw "PSScriptAnalyzer did not produce the expected SARIF report: $sarifPath"
     }
+    Write-Host '##vso[task.setvariable variable=powershellSarifGenerated]true'
+}
+if ($findings.Count -gt 0) {
+    $findings | Format-Table -AutoSize | Out-String | Write-Host
+    throw "PSScriptAnalyzer reported $($findings.Count) issue(s)."
+}
+foreach ($file in $sourceFiles) {
     if ($file.Extension -eq '.psd1') {
         $data = Import-PowerShellDataFile -LiteralPath $file.FullName
         if ($data -is [Collections.IDictionary] -and $data.Contains('ModuleVersion')) {

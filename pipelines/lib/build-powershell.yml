@@ -59,18 +59,22 @@ steps:
 
   - pwsh: |
       $ErrorActionPreference = 'Stop'
+      Write-Host '##vso[task.setvariable variable=powershellSarifGenerated]false'
       Install-Module -Name PSScriptAnalyzer -Repository PSGallery -Scope CurrentUser -Force -Confirm:$false
+      Install-Module -Name ConvertToSARIF -RequiredVersion '1.0.0' -Repository PSGallery -Scope CurrentUser -Force -Confirm:$false
     displayName: 'Install PSScriptAnalyzer'
 
   - pwsh: |
       $ErrorActionPreference = 'Stop'
+      Write-Host '##vso[task.setvariable variable=powershellSarifGenerated]false'
       & "$env:ALMGURU_TEMPLATE_FILES_PATH/scripts/Invoke-PowerShellValidation.ps1" `
         -SourceDirectory $env:BUILD_SOURCESDIRECTORY `
         -ArtifactStagingDirectory $env:BUILD_ARTIFACTSTAGINGDIRECTORY `
         -BuildSpec $env:ALMGURU_BUILD_SPEC `
         -ArtifactName $env:ALMGURU_ARTIFACT_NAME `
         -AnalyzerSeverity $env:ALMGURU_SCRIPT_ANALYZER_SEVERITY `
-        -TemplateFilesPath $env:ALMGURU_TEMPLATE_FILES_PATH
+        -TemplateFilesPath $env:ALMGURU_TEMPLATE_FILES_PATH `
+        -SarifDirectory (Join-Path $env:AGENT_TEMPDIRECTORY 'powershell-sarif')
     displayName: 'Validate and lint PowerShell source'
     env:
       ALMGURU_BUILD_SPEC: ${{ parameters.buildSpec }}
@@ -85,11 +89,27 @@ steps:
       searchPath: '$(Build.SourcesDirectory)'
       files: ${{ parameters.testFiles }}
       pesterVersion: ${{ parameters.pesterVersion }}
-      testRunTitle: 'PowerShell unit tests'
+      testRunTitle: 'Unit Tests (PowerShell)'
       arguments: ${{ parameters.unitTestArguments }}
       beforeTestsSteps: ${{ parameters.beforeTestsSteps }}
       environment: ${{ parameters.environment }}
       excludePath: '$(almguruTemplateFilesPath)'
+
+  - pwsh: |
+      $ErrorActionPreference = 'Stop'
+      Write-Host '##vso[task.setvariable variable=advancedSecurityEnabled]false'
+      $enabled = & "$(almguruTemplateFilesPath)/scripts/Get-AdvancedSecurityEnabled.ps1"
+      Write-Host "##vso[task.setvariable variable=advancedSecurityEnabled]$enabled"
+    displayName: 'Check Advanced Security enablement'
+    condition: and(succeededOrFailed(), eq(variables['powershellSarifGenerated'], 'true'))
+    env:
+      ACCESS_TOKEN: $(System.AccessToken)
+
+  - task: AdvancedSecurity-Publish@1.1.425
+    displayName: 'Publish PowerShell analysis to Advanced Security'
+    condition: and(succeededOrFailed(), eq(variables['advancedSecurityEnabled'], 'true'), eq(variables['powershellSarifGenerated'], 'true'))
+    inputs:
+      SarifsInputDirectory: '$(Agent.TempDirectory)/powershell-sarif'
 
   - task: CopyFiles@2
     displayName: 'Stage PowerShell output'
