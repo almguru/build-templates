@@ -1,0 +1,129 @@
+<#
+.SYNOPSIS
+    Discovers and validates PowerShell build sources.
+.DESCRIPTION
+    Lints selected sources, validates module manifests and emits Azure Pipelines
+    variables containing the exact source-relative paths to stage.
+.PARAMETER SourceDirectory
+    Root directory for source discovery.
+.PARAMETER ArtifactStagingDirectory
+    Existing artifact staging root used to validate the destination.
+.PARAMETER BuildSpec
+    Newline-separated source glob patterns relative to SourceDirectory.
+.PARAMETER ArtifactName
+    Output folder relative to ArtifactStagingDirectory.
+.PARAMETER AnalyzerSeverity
+    Comma-separated PSScriptAnalyzer severities that fail validation.
+.PARAMETER TemplateFilesPath
+    Template checkout excluded from discovery when nested under the source root.
+.EXAMPLE
+    ./scripts/Invoke-PowerShellValidation.ps1 -SourceDirectory ./src -ArtifactStagingDirectory ./artifacts
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [string]$SourceDirectory,
+    [Parameter(Mandatory)]
+    [string]$ArtifactStagingDirectory,
+    [AllowEmptyString()]
+    [string]$BuildSpec = "**/*.ps1`n**/*.psm1`n**/*.psd1",
+    [string]$ArtifactName = 'PowerShell',
+    [string]$AnalyzerSeverity = 'Error,Warning',
+    [string]$TemplateFilesPath = (Split-Path $PSScriptRoot -Parent)
+)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path -LiteralPath $SourceDirectory).Path
+$comparison = if ($IsWindows) { [StringComparison]::OrdinalIgnoreCase } else { [StringComparison]::Ordinal }
+
+function Test-Within {
+    param([string]$Parent, [string]$Child)
+    $parentPath = [IO.Path]::GetFullPath($Parent).TrimEnd('/', '\')
+    $childPath = [IO.Path]::GetFullPath($Child).TrimEnd('/', '\')
+    $childPath.Equals($parentPath, $comparison) -or
+        $childPath.StartsWith($parentPath + [IO.Path]::DirectorySeparatorChar, $comparison)
+}
+
+function Assert-NoLinks {
+    param([string]$Parent, [string]$Path)
+    $current = $Parent
+    foreach ($segment in ([IO.Path]::GetRelativePath($Parent, $Path) -split '[\\/]')) {
+        $current = Join-Path $current $segment
+        if ((Test-Path -LiteralPath $current) -and
+            ((Get-Item -LiteralPath $current -Force).Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw "Symbolic links are not supported in build paths: $current"
+        }
+    }
+}
+
+$sourceFiles = @(
+    foreach ($mask in ($BuildSpec -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
+        & "$PSScriptRoot/Find-GlobFiles.ps1" -SearchPath $root -FilePattern $mask `
+            -ExcludePath $TemplateFilesPath -Strict |
+            Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1') }
+    }
+)
+$sourceFiles = @($sourceFiles | Sort-Object FullName -Unique)
+if ($sourceFiles.Count -eq 0) {
+    Write-Host 'No PowerShell source files found; skipping lint and staging.'
+    Write-Host '##vso[task.setvariable variable=almguruPowerShellHasSource]false'
+    return
+}
+foreach ($file in $sourceFiles) { Assert-NoLinks $root $file.FullName }
+
+if ([string]::IsNullOrWhiteSpace($ArtifactName) -or [IO.Path]::IsPathRooted($ArtifactName) -or
+    $ArtifactName -match '^[A-Za-z]:' -or $ArtifactName -match '[\r\n]' -or
+    @($ArtifactName -split '[\\/]' | Where-Object { $_ -eq '..' }).Count -gt 0) {
+    throw "artifactName must be a nonempty relative path without '..' segments."
+}
+$stagingRoot = (Resolve-Path -LiteralPath $ArtifactStagingDirectory).Path
+$destination = [IO.Path]::GetFullPath((Join-Path $stagingRoot $ArtifactName))
+if (-not (Test-Within $stagingRoot $destination) -or $destination.Equals($stagingRoot, $comparison) -or
+    (Test-Within $destination $root) -or (Test-Within $root $destination)) {
+    throw 'artifactName must be a separate subdirectory of ArtifactStagingDirectory.'
+}
+Assert-NoLinks $stagingRoot $destination
+if ((Test-Path -LiteralPath $destination) -and -not (Test-Path -LiteralPath $destination -PathType Container)) {
+    throw "Staging path is not a directory: $destination"
+}
+
+Write-Host "Found $($sourceFiles.Count) PowerShell source file(s)."
+Import-Module PSScriptAnalyzer -Force -ErrorAction Stop
+foreach ($file in $sourceFiles) {
+    $tokens = $null
+    $errors = $null
+    $null = [Management.Automation.Language.Parser]::ParseFile($file.FullName, [ref]$tokens, [ref]$errors)
+    if ($errors.Count -gt 0) {
+        throw "PowerShell parsing failed for '$($file.FullName)': $($errors -join '; ')"
+    }
+    $findings = @(Invoke-ScriptAnalyzer -Path $file.FullName -Severity ($AnalyzerSeverity -split ','))
+    if ($findings.Count -gt 0) {
+        $findings | Format-Table -AutoSize | Out-String | Write-Host
+        throw "PSScriptAnalyzer reported $($findings.Count) issue(s)."
+    }
+    if ($file.Extension -eq '.psd1') {
+        $data = Import-PowerShellDataFile -LiteralPath $file.FullName
+        if ($data -is [Collections.IDictionary] -and $data.Contains('ModuleVersion')) {
+            Test-ModuleManifest -Path $file.FullName -ErrorAction Stop | Out-Null
+            Write-Host "Validated module manifest: $($file.FullName)"
+        }
+    }
+}
+
+# Use exact validated paths so CopyFiles cannot include other files from broad masks.
+$patterns = foreach ($file in $sourceFiles) {
+    $relative = [IO.Path]::GetRelativePath($root, $file.FullName)
+    if ($relative -match '[\x00-\x1f]' -or (-not $IsWindows -and $relative.Contains('\'))) {
+        throw "Source path contains characters unsupported by CopyFiles@2: $relative"
+    }
+    $relative = $relative.Replace('\', '/')
+    [regex]::Replace($relative, '[\[\]*?!{}()+@# ]', {
+        param($match)
+        if ($match.Value -eq '[') { '[[]' }
+        elseif ($match.Value -eq ']') { '[]]' }
+        else { '[' + $match.Value + ']' }
+    })
+}
+$copyPatterns = ($patterns -join "`n").Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+Write-Host "##vso[task.setvariable variable=almguruPowerShellCopyPatterns]$copyPatterns"
+Write-Host '##vso[task.setvariable variable=almguruPowerShellHasSource]true'

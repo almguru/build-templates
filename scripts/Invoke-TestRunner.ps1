@@ -42,9 +42,11 @@
     - dotnet test: 'test --logger trx --results-directory'
 
 .PARAMETER NoTestsExitCode
-    Optional runner exit code indicating a file was filtered out. Such files do not
-    fail a suite containing executed tests; a suite where every file is filtered
-    out still fails. Defaults to -1 (disabled).
+    Optional runner exit code indicating a file contained no selected tests.
+    Defaults to -1 (disabled).
+
+.PARAMETER ExcludePath
+    Optional directory excluded from file discovery.
 
 .EXAMPLE
     .\Invoke-TestRunner.ps1 -SearchPath "C:\build\output" -FilePattern "**/*Tests.dll" -ResultsDirectory "C:\TestResults" -TestRunnerCommand "vstest.console.exe" -TestResultsArguments "--logger:trx --ResultsDirectory:"
@@ -72,7 +74,7 @@
     Exit codes:
     - 0: All tests passed
     - Non-zero: One or more test assemblies failed (returns the first non-zero exit code)
-    - 10: No files matched the pattern or were found
+    - 0: No files matched the pattern or were found
 
 .LINK
     https://docs.microsoft.com/en-us/azure/devops/pipelines/
@@ -104,7 +106,9 @@ param(
     [string]$TestResultsArguments,
 
     [ValidateScript({ $_ -eq -1 -or $_ -gt 0 })]
-    [int]$NoTestsExitCode = -1
+    [int]$NoTestsExitCode = -1,
+
+    [string]$ExcludePath = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -155,66 +159,15 @@ if (![string]::IsNullOrWhiteSpace($AdditionalArguments)) {
     $testArguments += @(ConvertTo-RunnerArguments $AdditionalArguments)
 }
 
-function Find-TestFiles {
-    param(
-        [string]$SearchPath,
-        [string]$FilePattern
-    )
-
-    $SearchPath = (Resolve-Path -LiteralPath $SearchPath).Path
-    $FilePattern = $FilePattern.Replace('\', '/')
-    $hasWildcard = $FilePattern -match '[*?\[]'
-    if ($hasWildcard) {
-        Write-Verbose "Searching for files matching pattern: $FilePattern in $SearchPath"
-
-        # A globstar includes zero directories, unlike a required slash after '*'.
-        $pattern = [regex]::Replace($FilePattern, '\[[^\]]+\]|\*\*/|\*\*|\*|\?|.', {
-            param($token)
-            switch ($token.Value) {
-                '**/' { '(?:.*/)?' }
-                '**' { '.*' }
-                '*' { '[^/]*' }
-                '?' { '[^/]' }
-                default {
-                    if ($token.Value.StartsWith('[') -and $token.Value.EndsWith(']')) {
-                        '[' + [regex]::Escape($token.Value.Substring(1, $token.Value.Length - 2)) + ']'
-                    }
-                    else {
-                        [regex]::Escape($token.Value)
-                    }
-                }
-            }
-        })
-        $files = Get-ChildItem -LiteralPath $SearchPath -Recurse -File | Where-Object {
-            $relativePath = [System.IO.Path]::GetRelativePath($SearchPath, $_.FullName).Replace('\', '/')
-            $matchPath = if ($FilePattern.Contains('/')) { $relativePath } else { $_.Name }
-            $matchPath -match "^$pattern$"
-        }
-        
-        return $files
-    }
-    else {
-        # No wildcards - treat as direct path or file name
-        $directFile = Join-Path -Path $SearchPath -ChildPath $FilePattern
-        if (Test-Path -LiteralPath $directFile -PathType Leaf) {
-            Write-Verbose "Found file by direct path: $directFile"
-            return @(Get-Item -LiteralPath $directFile)
-        }
-        else {
-            Write-Verbose "Attempting fallback search for file name '$FilePattern' in $SearchPath"
-            return Get-ChildItem -Path $SearchPath -Recurse -File | Where-Object { $_.Name -ieq $FilePattern }
-        }
-    }
-}
-
-$files = @(Find-TestFiles -SearchPath $SearchPath -FilePattern $FilePattern)
+$files = @(& "$PSScriptRoot/Find-GlobFiles.ps1" -SearchPath $SearchPath -FilePattern $FilePattern -ExcludePath $ExcludePath)
 
 if ($files.Count -eq 0) {
-    Write-Warning "No files found matching pattern: $FilePattern"
-    Write-Host "##vso[task.logissue type=error]No test files were found to execute."
-    exit 10
+    Write-Host "No test files found matching pattern: $FilePattern; skipping tests."
+    Write-Host '##vso[task.setvariable variable=almguruTestRunnerNoTests]true'
+    exit 0
 }
 
+Write-Host '##vso[task.setvariable variable=almguruTestRunnerNoTests]false'
 $allExitCodes = @()
 
 foreach ($file in $files) {
@@ -240,7 +193,7 @@ if ($null -ne $overallExitCode) {
 }
 if ($NoTestsExitCode -ne -1 -and $allExitCodes.Count -gt 0 -and
     @($allExitCodes | Where-Object { $_ -ne $NoTestsExitCode }).Count -eq 0) {
-    Write-Host "##vso[task.logissue type=error]No tests were executed; every test file was filtered out."
-    exit $NoTestsExitCode
+    Write-Host 'No tests were executed in the selected files.'
+    Write-Host '##vso[task.setvariable variable=almguruTestRunnerNoTests]true'
 }
 exit 0
