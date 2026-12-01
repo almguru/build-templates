@@ -3,11 +3,12 @@
     Discovers and validates PowerShell build sources.
 .DESCRIPTION
     Lints every file selected by the caller, validates module manifests, and
-    reports whether build sources exist. CopyFiles handles artifact selection.
+    cleans the validated output folder, and reports whether build sources exist.
+    CopyFiles handles artifact selection.
 .PARAMETER SourceDirectory
     Root directory for source discovery.
 .PARAMETER ArtifactStagingDirectory
-    Existing artifact staging root used to validate the destination.
+    Existing artifact staging root whose output folder is cleaned after validation.
 .PARAMETER BuildSpec
     Newline-separated source glob patterns relative to SourceDirectory.
 .PARAMETER TestFiles
@@ -137,4 +138,5 @@ foreach ($file in $sourceFiles) {
     }
 }
 
+if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
 Write-Host '##vso[task.setvariable variable=almguruPowerShellHasSource]true'

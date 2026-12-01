@@ -146,6 +146,12 @@ try {
         -not (Test-Path (Join-Path $root 'empty-results'))) 'No-test discovery must skip execution and publishing.'
     Write-Fixture 'Pass.Tests.ps1' "Describe 'Default' { It 'passes' { 1 | Should -Be 1 } }"
     Write-Fixture 'test/Pass.Spec.ps1' "Describe 'Custom' { It 'passes' { 1 | Should -Be 1 } }"
+    $testOnlyDestination = Join-Path $staging 'test-only'
+    $null = New-Item -ItemType Directory -Path $testOnlyDestination -Force
+    Set-Content -LiteralPath (Join-Path $testOnlyDestination 'Stale.Tests.ps1') -Value 'must not be published'
+    $testOnly = & $build @buildArguments -BuildSpec 'Pass.Tests.ps1' -ArtifactName 'test-only' 6>&1 | Out-String
+    Assert-True ($testOnly -match 'Found 1 PowerShell source file\(s\)' -and
+        -not (Test-Path -LiteralPath $testOnlyDestination)) 'A test-only selection must be analyzed and remove stale artifacts even though CopyFiles has no matches.'
     foreach ($mask in @('**/*.Tests.ps1', '**/*.Spec.ps1')) {
         $selection = "root.ps1`nPass.Tests.ps1`ntest/Pass.Spec.ps1"
         $options = if ($mask -eq '**/*.Tests.ps1') { @{} } else { @{ TestFiles = $mask } }

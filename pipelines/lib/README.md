@@ -225,6 +225,9 @@ their normal staging behavior. `CopyFiles@2` receives `buildSpec` directly as it
 include patterns followed by `!${{ parameters.testFiles }}` as an exclusion.
 Analysis does not exclude tests. If all selected sources are tests, analysis and
 Pester still run and CopyFiles has no files to copy.
+After successful source validation, any existing output folder is removed.
+CopyFiles recreates it only when files remain to copy, so a test-only selection
+cannot leave stale artifacts available for publication.
 
 Callers are responsible for masks that work for both discovery and CopyFiles:
 use explicit relative paths and `**/` for recursive matching, with casing that
