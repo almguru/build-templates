@@ -1,0 +1,57 @@
+name: Feature request
+description: Propose a feature as a BDD user story with numbered acceptance scenarios.
+title: "[FEATURE] "
+labels: ["enhancement"]
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use a persona-does-something title, for example: `[FEATURE] Developer builds and validates PowerShell modules`.
+        When implementing this feature, create your branch using `features/brief-description-of-feature`.
+
+  - type: textarea
+    id: user_story
+    attributes:
+      label: User Story
+      description: Write the narrative with each statement bolded; end the first two lines with commas and the last with a period.
+      placeholder: |
+        **As a** [persona],
+        **I want** [capability],
+        **So that** [benefit].
+    validations:
+      required: true
+
+  - type: textarea
+    id: background
+    attributes:
+      label: Background
+      description: Add context that helps explain the story, if needed.
+      placeholder: Optional background or problem context.
+
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: Add numbered scenarios as level-2 headings, with bold Given/And/When/Then steps in a bulleted list under each.
+      placeholder: |
+        ## **Scenario 1**: Describe the first outcome
+
+        - **Given** ...
+        - **And** ...
+        - **When** ...
+        - **Then** ...
+
+        ## **Scenario 2**: Describe another outcome
+
+        - **Given** ...
+        - **When** ...
+        - **Then** ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: additional_context
+    attributes:
+      label: Additional Context
+      description: Add supporting links, examples, or other relevant details.
