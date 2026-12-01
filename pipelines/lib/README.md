@@ -204,7 +204,7 @@ The template also converts PSScriptAnalyzer findings to SARIF and publishes them
 | `templateRepositoryResourceName` | string | `'almguru-templates'` | Repository alias containing the shared Pester runner scripts; use `self` when those scripts are in the current repository |
 | `templateRepositoryLocalPath` | string | `''` | Optional checkout path for the shared Pester runner scripts; defaults to the resource name |
 | `buildSpec` | string | `**/*.ps1`, `**/*.psm1`, `**/*.psd1` | Newline-separated include globs relative to `$(Build.SourcesDirectory)` |
-| `testFiles` | string | `'**/*.Tests.ps1'` | Pester test-file glob relative to `$(Build.SourcesDirectory)` |
+| `testFiles` | string | `'**/*.Tests.ps1'` | Glob relative to `$(Build.SourcesDirectory)` selecting Pester tests and excluding them from artifact staging |
 | `pesterVersion` | string | `'latest'` | Latest stable Pester or an exact stable version, 5 or newer |
 | `scriptAnalyzerSeverity` | object | `['Error', 'Warning']` | PSScriptAnalyzer severities that fail the build |
 | `unitTestArguments` | string | `''` | Supported Pester options forwarded to the shared acceptance-test runner |
@@ -217,6 +217,12 @@ The template uses `$(Build.SourcesDirectory)` as the consumer checkout; explicit
 `buildSpec` selects matching `.ps1`, `.psm1`, and `.psd1` files, preserving their paths relative to the consumer root; `**/` includes root files. A separate nested helper checkout is excluded. If no sources match, linting and staging are skipped. If no tests match, Pester execution and result publishing are skipped. Paths must stay inside their respective roots and symbolic-link build paths are rejected. The output is staged under `$(Build.ArtifactStagingDirectory)/${{ parameters.artifactName }}`; the caller handles artifact publishing.
 
 Build and test hooks run before their respective discovery phases. Tool installation may run even when no files match; tests are discovered independently of source files.
+
+Files matching `testFiles` still receive parsing and PSScriptAnalyzer checks when
+selected by `buildSpec`, but are never staged. A custom mask replaces the default
+for both Pester discovery and artifact exclusion; files outside that mask keep
+their normal staging behavior. If all selected sources are tests, analysis and
+Pester still run, but staging is skipped.
 
 ### Usage Example
 
@@ -236,13 +242,18 @@ steps:
       unitTestArguments: '-TagFilter Unit -Output Detailed'
 ```
 
-For an optional repository-wide build:
+For an optional repository-wide build with a custom test naming convention and
+the caller's existing `scripts` artifact folder:
 
 ```yaml
   - template: pipelines/lib/build-powershell.yml@almguru-templates
     parameters:
-      artifactName: 'PowerShell'
+      testFiles: '**/*.Spec.ps1'
+      artifactName: 'scripts'
 ```
+
+Omit these parameters to retain the `**/*.Tests.ps1` test convention and
+`PowerShell` output folder. Artifact publishing remains the caller's responsibility.
 
 ## Shared Pester Tests Template
 

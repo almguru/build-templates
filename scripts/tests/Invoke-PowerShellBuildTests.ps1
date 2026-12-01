@@ -41,7 +41,10 @@ function Write-Fixture {
 }
 try {
     Assert-True ($template.Contains('/scripts/Invoke-PowerShellValidation.ps1') -and
-        $template.Contains('-BuildSpec $env:ALMGURU_BUILD_SPEC')) 'The template must pass the selected masks to the validation script.'
+        $template.Contains('-BuildSpec $env:ALMGURU_BUILD_SPEC') -and
+        $template.Contains('-TestFiles $env:ALMGURU_TEST_FILES') -and
+        $template.Contains('ALMGURU_TEST_FILES: ${{ parameters.testFiles }}') -and
+        $template.Contains('files: ${{ parameters.testFiles }}')) 'The template must pass the same test mask to validation and Pester.'
     Assert-True ($template.IndexOf('parameters.beforeBuildSteps') -lt $template.IndexOf("displayName: 'Install PSScriptAnalyzer'") -and
         $template.IndexOf("displayName: 'Install PSScriptAnalyzer'") -lt $template.IndexOf("displayName: 'Validate and lint PowerShell source'") -and
         $template.IndexOf("displayName: 'Validate and lint PowerShell source'") -lt $template.IndexOf('template: run-pester-tests.yml') -and
@@ -75,6 +78,7 @@ try {
         BUILD_ARTIFACTSTAGINGDIRECTORY = $staging
         AGENT_TEMPDIRECTORY = $root
         ALMGURU_BUILD_SPEC = 'root.ps1'
+        ALMGURU_TEST_FILES = '**/*.Tests.ps1'
         ALMGURU_ARTIFACT_NAME = 'PowerShell'
         ALMGURU_SCRIPT_ANALYZER_SEVERITY = 'Error,Warning'
         ALMGURU_TEMPLATE_FILES_PATH = (Split-Path $scripts -Parent)
@@ -150,6 +154,34 @@ try {
         -TestRunnerCommand $adapter -TestResultsArguments "NUnitXml $PesterVersion" 6>&1 | Out-String
     Assert-True ($LASTEXITCODE -eq 0 -and $noFiles -match 'almguruTestRunnerNoTests\]true' -and
         -not (Test-Path (Join-Path $root 'empty-results'))) 'No-test discovery must skip execution and publishing.'
+    Write-Fixture 'Pass.Tests.ps1' "Describe 'Default' { It 'passes' { 1 | Should -Be 1 } }"
+    Write-Fixture 'test/Pass.Spec.ps1' "Describe 'Custom' { It 'passes' { 1 | Should -Be 1 } }"
+    foreach ($mask in @('**/*.Tests.ps1', '**/*.Spec.ps1')) {
+        $selection = "root.ps1`nPass.Tests.ps1`ntest/Pass.Spec.ps1"
+        $options = if ($mask -eq '**/*.Tests.ps1') { @{} } else { @{ TestFiles = $mask } }
+        $output = & $build @buildArguments -BuildSpec $selection -ArtifactName 'scripts' @options 6>&1 | Out-String
+        $copyLine = @($output -split '\r?\n' | Where-Object { $_ -like '##vso[[]task.setvariable variable=almguruPowerShellCopyPatterns]*' })[0]
+        Assert-True ($output -match 'Found 3 PowerShell source file\(s\)' -and
+            $copyLine -match 'root\.ps1') 'Both masks must retain runtime scripts and analyze every selected source with the scripts output folder.'
+        if ($mask -eq '**/*.Tests.ps1') {
+            Assert-True ($copyLine -notmatch 'Pass\.Tests\.ps1' -and $copyLine -match 'Pass\.Spec\.ps1') 'Default tests must be excluded without excluding custom-named sources.'
+        }
+        else {
+            Assert-True ($copyLine -notmatch 'Pass\.Spec\.ps1' -and $copyLine -match 'Pass\.Tests\.ps1') 'A custom test mask must replace the default artifact exclusion.'
+        }
+        $run = & $runner -SearchPath $source -FilePattern $mask -ResultsDirectory (Join-Path $root "mask-$($options.Count)") `
+            -TestRunnerCommand $adapter -TestResultsArguments "NUnitXml $PesterVersion" 6>&1 | Out-String
+        $expectedExit = if ($options.Count -eq 0) { 1 } else { 0 }
+        Assert-True ($LASTEXITCODE -eq $expectedExit -and $run -match 'Pass\.(Tests|Spec)\.ps1') 'Excluded test sources must remain discoverable and executable by Pester.'
+    }
+    $onlyTests = & $build @buildArguments -BuildSpec 'Pass.Tests.ps1' 6>&1 | Out-String
+    Assert-True ($onlyTests -match 'Found 1 PowerShell source file\(s\)' -and
+        $onlyTests -match 'almguruPowerShellCopyPatterns\]\r?\n' -and
+        $onlyTests -match 'almguruPowerShellHasSource\]false') 'An all-test source selection must be analyzed without staging any files.'
+    Write-Fixture 'lint.Tests.ps1' 'Write-Host "test lint failure"'
+    $testSarif = Join-Path $root 'test-sarif'
+    Assert-Fails { & $build @buildArguments -BuildSpec 'lint.Tests.ps1' -SarifDirectory $testSarif } 'Excluded tests must still fail analysis.'
+    Assert-True ((Get-Content -LiteralPath (Join-Path $testSarif 'psscriptanalyzer.sarif') -Raw) -match 'PSAvoidUsingWriteHost') 'Excluded test findings must remain in SARIF.'
     Write-Host "Passed $checks PowerShell build checks."
 }
 finally {

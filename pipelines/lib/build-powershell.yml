@@ -14,7 +14,7 @@ parameters:
       **/*.ps1
       **/*.psm1
       **/*.psd1
-  # Pester test-file glob relative to Build.SourcesDirectory.
+  # Pester test-file glob relative to Build.SourcesDirectory; also excluded from staging.
   - name: testFiles
     type: string
     default: '**/*.Tests.ps1'
@@ -67,6 +67,7 @@ steps:
         -SourceDirectory $env:BUILD_SOURCESDIRECTORY `
         -ArtifactStagingDirectory $env:BUILD_ARTIFACTSTAGINGDIRECTORY `
         -BuildSpec $env:ALMGURU_BUILD_SPEC `
+        -TestFiles $env:ALMGURU_TEST_FILES `
         -ArtifactName $env:ALMGURU_ARTIFACT_NAME `
         -AnalyzerSeverity $env:ALMGURU_SCRIPT_ANALYZER_SEVERITY `
         -TemplateFilesPath $env:ALMGURU_TEMPLATE_FILES_PATH `
@@ -74,6 +75,7 @@ steps:
     displayName: 'Validate and lint PowerShell source'
     env:
       ALMGURU_BUILD_SPEC: ${{ parameters.buildSpec }}
+      ALMGURU_TEST_FILES: ${{ parameters.testFiles }}
       ALMGURU_SCRIPT_ANALYZER_SEVERITY: ${{ join(',', parameters.scriptAnalyzerSeverity) }}
       ALMGURU_ARTIFACT_NAME: ${{ parameters.artifactName }}
       ALMGURU_TEMPLATE_FILES_PATH: '$(almguruTemplateFilesPath)'

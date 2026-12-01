@@ -10,6 +10,9 @@
     Existing artifact staging root used to validate the destination.
 .PARAMETER BuildSpec
     Newline-separated source glob patterns relative to SourceDirectory.
+.PARAMETER TestFiles
+    Pester test-file glob relative to SourceDirectory. Matching sources are still
+    analyzed but excluded from staging.
 .PARAMETER ArtifactName
     Output folder relative to ArtifactStagingDirectory.
 .PARAMETER AnalyzerSeverity
@@ -32,7 +35,8 @@ param(
     [string]$ArtifactName = 'PowerShell',
     [string]$AnalyzerSeverity = 'Error,Warning',
     [string]$TemplateFilesPath = (Split-Path $PSScriptRoot -Parent),
-    [string]$SarifDirectory = ''
+    [string]$SarifDirectory = '',
+    [string]$TestFiles = '**/*.Tests.ps1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -130,8 +134,14 @@ foreach ($file in $sourceFiles) {
     }
 }
 
-# Use exact validated paths so CopyFiles cannot include other files from broad masks.
-$patterns = foreach ($file in $sourceFiles) {
+$testPaths = [Collections.Generic.HashSet[string]]::new($pathComparer)
+foreach ($file in (& "$PSScriptRoot/Find-GlobFiles.ps1" -SearchPath $root -FilePattern $TestFiles -ExcludePath $TemplateFilesPath)) {
+    $null = $testPaths.Add($file.FullName)
+}
+$artifactFiles = @($sourceFiles | Where-Object { -not $testPaths.Contains($_.FullName) })
+
+# Use exact validated non-test paths so CopyFiles cannot include other files.
+$patterns = foreach ($file in $artifactFiles) {
     $relative = [IO.Path]::GetRelativePath($root, $file.FullName)
     if ($relative -match '[\x00-\x1f]' -or (-not $IsWindows -and $relative.Contains('\'))) {
         throw "Source path contains characters unsupported by CopyFiles@2: $relative"
@@ -147,4 +157,5 @@ $patterns = foreach ($file in $sourceFiles) {
 }
 $copyPatterns = ($patterns -join "`n").Replace('%', '%AZP25').Replace("`r", '%0D').Replace("`n", '%0A')
 Write-Host "##vso[task.setvariable variable=almguruPowerShellCopyPatterns]$copyPatterns"
-Write-Host '##vso[task.setvariable variable=almguruPowerShellHasSource]true'
+$hasArtifactFiles = if ($artifactFiles.Count -gt 0) { 'true' } else { 'false' }
+Write-Host "##vso[task.setvariable variable=almguruPowerShellHasSource]$hasArtifactFiles"
