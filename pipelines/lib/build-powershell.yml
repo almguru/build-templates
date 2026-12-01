@@ -113,7 +113,9 @@ steps:
     condition: and(succeeded(), eq(variables.almguruPowerShellHasSource, 'true'))
     inputs:
       SourceFolder: '$(Build.SourcesDirectory)'
-      Contents: '$(almguruPowerShellCopyPatterns)'
+      Contents: |
+        ${{ parameters.buildSpec }}
+        !${{ parameters.testFiles }}
       TargetFolder: '$(Build.ArtifactStagingDirectory)/${{ parameters.artifactName }}'
       CleanTargetFolder: true
       OverWrite: true

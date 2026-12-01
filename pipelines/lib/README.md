@@ -214,15 +214,23 @@ The template also converts PSScriptAnalyzer findings to SARIF and publishes them
 
 The template uses `$(Build.SourcesDirectory)` as the consumer checkout; explicitly check out `self` to `s` when using multiple repositories. `templateRepositoryResourceName` normally uses `almguru-templates`; set it to `self` when helper scripts are in the consumer repository. Set `templateRepositoryLocalPath` for a non-default helper checkout.
 
-`buildSpec` selects matching `.ps1`, `.psm1`, and `.psd1` files, preserving their paths relative to the consumer root; `**/` includes root files. A separate nested helper checkout is excluded. If no sources match, linting and staging are skipped. If no tests match, Pester execution and result publishing are skipped. Paths must stay inside their respective roots and symbolic-link build paths are rejected. The output is staged under `$(Build.ArtifactStagingDirectory)/${{ parameters.artifactName }}`; the caller handles artifact publishing.
+`buildSpec` selects the files to analyze and copy, preserving their paths relative to the consumer root; `**/` includes root files. Every match is validated: selecting a non-PowerShell file fails the build instead of silently filtering it out. Callers must supply include masks for `.ps1`, `.psm1`, and `.psd1` files and scope them to the intended source folders, including avoiding a nested helper checkout if it should not be packaged. If no sources match, linting and staging are skipped. If no tests match, Pester execution and result publishing are skipped. Paths must stay inside their respective roots and symbolic-link build paths are rejected. The output is staged under `$(Build.ArtifactStagingDirectory)/${{ parameters.artifactName }}`; the caller handles artifact publishing.
 
 Build and test hooks run before their respective discovery phases. Tool installation may run even when no files match; tests are discovered independently of source files.
 
 Files matching `testFiles` still receive parsing and PSScriptAnalyzer checks when
 selected by `buildSpec`, but are never staged. A custom mask replaces the default
 for both Pester discovery and artifact exclusion; files outside that mask keep
-their normal staging behavior. If all selected sources are tests, analysis and
-Pester still run, but staging is skipped.
+their normal staging behavior. `CopyFiles@2` receives `buildSpec` directly as its
+include patterns followed by `!${{ parameters.testFiles }}` as an exclusion.
+Analysis does not exclude tests. If all selected sources are tests, analysis and
+Pester still run and CopyFiles has no files to copy.
+
+Callers are responsible for masks that work for both discovery and CopyFiles:
+use explicit relative paths and `**/` for recursive matching, with casing that
+matches the files on case-sensitive agents. For example, prefer
+`tests/**/*.Tests.ps1` over a basename-only `*.Tests.ps1`. The template does not
+rewrite masks or infer which files the caller intended.
 
 ### Usage Example
 

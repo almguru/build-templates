@@ -488,7 +488,7 @@ stages:
               Set-Content -LiteralPath (Join-Path $fixture '!+ [ok]%0A.ps1') -Value 'Write-Output "fixture"'
               Set-Content -LiteralPath (Join-Path $fixture 'x+ [ok]%0A.ps1') -Value 'Write-Output "unselected sibling"'
               Set-Content -LiteralPath (Join-Path $fixture 'asset.txt') -Value 'not a PowerShell source'
-              Set-Content -LiteralPath (Join-Path $fixture 'Pass.Spec.ps1') -Value "Describe 'Custom mask' { It 'runs' { 1 | Should -Be 1 } }"
+              Set-Content -LiteralPath (Join-Path (Split-Path $fixture -Parent) 'Pass.Spec.ps1') -Value "Describe 'Custom mask' { It 'runs' { 1 | Should -Be 1 } }"
               Set-Content -LiteralPath (Join-Path $fixture 'Keep.Tests.ps1') -Value 'Write-Output "outside custom test mask"'
             displayName: 'Create copy pattern fixture'
           - template: pipelines/lib/build-powershell.yml
@@ -501,7 +501,7 @@ stages:
               pesterVersion: '5.7.1'
           - pwsh: |
               $output = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'scripts/powershell-copy-fixture/special [bracket]'
-              if ((Test-Path -LiteralPath (Join-Path $output 'Pass.Spec.ps1')) -or
+              if ((Test-Path -LiteralPath (Join-Path (Split-Path $output -Parent) 'Pass.Spec.ps1')) -or
                   -not (Test-Path -LiteralPath (Join-Path $output 'Keep.Tests.ps1')) -or
                   -not (Test-Path -LiteralPath (Join-Path $output '!+ [ok]%0A.ps1'))) {
                   throw 'The scripts artifact folder must exclude only the custom test mask and retain runtime scripts.'
