@@ -41,12 +41,15 @@ function Write-Fixture {
 }
 try {
     Assert-True ($template.Contains('/scripts/Invoke-PowerShellValidation.ps1') -and
-        $template.Contains('-BuildSpec $env:ALMGURU_BUILD_SPEC')) 'The template must pass the selected masks to the validation script.'
+        $template.Contains('-BuildSpec $env:ALMGURU_BUILD_SPEC') -and
+        $template.Contains('-TestFiles $env:ALMGURU_TEST_FILES') -and
+        $template.Contains('ALMGURU_TEST_FILES: ${{ parameters.testFiles }}') -and
+        $template.Contains('files: ${{ parameters.testFiles }}')) 'The template must pass the same test mask to validation and Pester.'
     Assert-True ($template.IndexOf('parameters.beforeBuildSteps') -lt $template.IndexOf("displayName: 'Install PSScriptAnalyzer'") -and
         $template.IndexOf("displayName: 'Install PSScriptAnalyzer'") -lt $template.IndexOf("displayName: 'Validate and lint PowerShell source'") -and
         $template.IndexOf("displayName: 'Validate and lint PowerShell source'") -lt $template.IndexOf('template: run-pester-tests.yml') -and
         $template.IndexOf('template: run-pester-tests.yml') -lt $template.IndexOf('task: CopyFiles@2')) 'Build steps must retain their intended order.'
-    Assert-True ($template -match 'Contents: ''\$\(almguruPowerShellCopyPatterns\)''' -and
+    Assert-True ($template.Contains("Contents: |`n" + '        ${{ parameters.buildSpec }}' + "`n" + '        !${{ parameters.testFiles }}') -and
         $template -match "condition: and\(succeeded\(\), eq\(variables.almguruPowerShellHasSource, 'true'\)\)" -and
         $template -match 'flattenFolders: false' -and $template -notmatch 'PublishPipelineArtifact') 'CopyFiles must stage only validated files when sources exist, without publishing an artifact.'
     $null = New-Item -ItemType Directory -Path $source, $staging, "$helper/scripts", "$root/scripts" -Force
@@ -58,9 +61,11 @@ try {
     $empty = & $build @buildArguments -BuildSpec 'missing' 6>&1 | Out-String
     Assert-True ($empty -match 'almguruPowerShellHasSource\]false') 'Missing literal path must skip.'
     Assert-Fails { & $build @buildArguments -BuildSpec '../*.ps1' } 'Traversal masks must fail.'
+    Assert-Fails { & $build @buildArguments -BuildSpec 'missing' -TestFiles '../*.Tests.ps1' } 'Traversal test masks must fail even when no build sources match.'
     Copy-Item -LiteralPath (Join-Path $scripts 'Find-GlobFiles.ps1') -Destination "$helper/scripts/Find-GlobFiles.ps1"
     Copy-Item -LiteralPath (Join-Path $scripts 'Find-GlobFiles.ps1') -Destination "$root/scripts/Find-GlobFiles.ps1"
     Write-Fixture 'root.ps1' 'Write-Output "root"'
+    Assert-Fails { & $build @buildArguments -BuildSpec 'root.ps1' -TestFiles '../*.Tests.ps1' } 'Traversal test masks must fail when build sources exist.'
     Write-Fixture 'nested/module.psm1' 'function Get-Sample { "sample" }'
     Write-Fixture 'nested/settings.psd1' "@{ Value = 'sample' }"
     Write-Fixture 'nested/data.txt' 'companion'
@@ -75,6 +80,7 @@ try {
         BUILD_ARTIFACTSTAGINGDIRECTORY = $staging
         AGENT_TEMPDIRECTORY = $root
         ALMGURU_BUILD_SPEC = 'root.ps1'
+        ALMGURU_TEST_FILES = '**/*.Tests.ps1'
         ALMGURU_ARTIFACT_NAME = 'PowerShell'
         ALMGURU_SCRIPT_ANALYZER_SEVERITY = 'Error,Warning'
         ALMGURU_TEMPLATE_FILES_PATH = (Split-Path $scripts -Parent)
@@ -86,8 +92,7 @@ try {
             [Environment]::SetEnvironmentVariable($name, $values[$name])
         }
         $stepOutput = & $stepScript 6>&1 | Out-String
-        Assert-True ($stepOutput -match 'almguruPowerShellCopyPatterns\]root\.ps1' -and
-            $stepOutput -match 'almguruPowerShellHasSource\]true' -and
+        Assert-True ($stepOutput -match 'almguruPowerShellHasSource\]true' -and
             $stepOutput -match 'powershellSarifGenerated\]true' -and
             (Test-Path -LiteralPath (Join-Path $root 'powershell-sarif/psscriptanalyzer.sarif'))) 'The template step must validate and create a SARIF report.'
         [Environment]::SetEnvironmentVariable('ALMGURU_BUILD_SPEC', '')
@@ -99,30 +104,19 @@ try {
     finally {
         foreach ($name in $old.Keys) { [Environment]::SetEnvironmentVariable($name, $old[$name]) }
     }
-    $broad = & $build @buildArguments -BuildSpec '**/*' -TemplateFilesPath $helper 6>&1 | Out-String
-    Assert-True ($broad -match 'Found 5 PowerShell source file\(s\)' -and
-        $broad -notmatch 'data\.txt|hidden\.ps1') 'Broad masks must exclude non-PowerShell files and the helper checkout.'
+    Assert-Fails { & $build @buildArguments -BuildSpec '**/*' } 'Broad masks selecting non-PowerShell files must fail analysis rather than silently filtering files.'
+    Assert-Fails { & $build @buildArguments -BuildSpec 'nested/data.txt' } 'An explicitly selected non-PowerShell file must fail analysis.'
     $discovery = & $build @buildArguments -BuildSpec "**/*.psm1`n**/*.psd1`nroot.ps1`n**/!+*" -TemplateFilesPath $helper 6>&1 | Out-String
     Assert-True ($discovery -match 'Found 4 PowerShell source file\(s\)') 'Masks must select the intended PowerShell sources.'
-    $line = ($discovery -split '\r?\n' | Where-Object { $_ -like '##vso[[]task.setvariable variable=almguruPowerShellCopyPatterns]*' }) -join ''
-    Assert-True ($line -match '%AZP250A') 'Percent signs must use the Azure Pipelines logging-command escape.'
-    $patterns = $line.Substring($line.IndexOf(']') + 1).Replace('%0A', "`n").Replace('%0D', "`r").Replace('%AZP25', '%')
-    Assert-True (@($patterns -split "`n").Count -eq 4 -and ($patterns -split "`n") -contains 'root.ps1' -and
-        ($patterns -split "`n") -contains 'nested/module.psm1' -and
-        ($patterns -split "`n") -contains 'nested/settings.psd1' -and
-        ($patterns -split "`n") -contains 'special[ ][[]bracket[]]/@(!)[+][ ][[]ok[]]%0A.ps1' -and
-        $patterns -notmatch 'data\.txt|hidden\.ps1|x[[]') 'Copy patterns must contain exactly the validated source files with glob metacharacters escaped.'
     $empty = & $build @buildArguments -BuildSpec '' 6>&1 | Out-String
     Assert-True ($empty -match 'almguruPowerShellHasSource\]false') 'Explicit blank masks must skip existing sources.'
-    $parentHelper = & $build @buildArguments -BuildSpec $masks `
-        -TemplateFilesPath $root -AnalyzerSeverity 'Error' 6>&1 | Out-String
-    Assert-True ($parentHelper -match 'Found 7 PowerShell source file\(s\)') 'An ancestor helper path must not exclude the consumer checkout.'
+    $allSources = & $build @buildArguments -BuildSpec $masks -TemplateFilesPath $helper -AnalyzerSeverity 'Error' 6>&1 | Out-String
+    Assert-True ($allSources -match 'Found 7 PowerShell source file\(s\)') 'Build masks must select sources without implicit helper-checkout filtering.'
     Write-Fixture 'case/Foo.ps1' 'Write-Output "upper"'
     if (-not (Test-Path -LiteralPath (Join-Path $source 'case/foo.ps1'))) {
         Write-Fixture 'case/foo.ps1' 'Write-Output "lower"'
         $cases = & $build @buildArguments -BuildSpec "**/Foo.ps1`n**/foo.ps1" 6>&1 | Out-String
-        Assert-True ($cases -match 'Found 2 PowerShell source file\(s\)' -and
-            $cases -cmatch 'case/Foo\.ps1' -and $cases -cmatch 'case/foo\.ps1') 'Case-distinct paths must both be retained and overlapping masks deduplicated.'
+        Assert-True ($cases -match 'Found 2 PowerShell source file\(s\)') 'Case-distinct paths must both be retained and overlapping masks deduplicated.'
     }
     Assert-Fails { & $build @buildArguments -BuildSpec $masks -ArtifactName '..' } 'Unsafe destination must fail.'
     if (-not $IsWindows) {
@@ -150,6 +144,28 @@ try {
         -TestRunnerCommand $adapter -TestResultsArguments "NUnitXml $PesterVersion" 6>&1 | Out-String
     Assert-True ($LASTEXITCODE -eq 0 -and $noFiles -match 'almguruTestRunnerNoTests\]true' -and
         -not (Test-Path (Join-Path $root 'empty-results'))) 'No-test discovery must skip execution and publishing.'
+    Write-Fixture 'Pass.Tests.ps1' "Describe 'Default' { It 'passes' { 1 | Should -Be 1 } }"
+    Write-Fixture 'test/Pass.Spec.ps1' "Describe 'Custom' { It 'passes' { 1 | Should -Be 1 } }"
+    $testOnlyDestination = Join-Path $staging 'test-only'
+    $null = New-Item -ItemType Directory -Path $testOnlyDestination -Force
+    Set-Content -LiteralPath (Join-Path $testOnlyDestination 'Stale.Tests.ps1') -Value 'must not be published'
+    $testOnly = & $build @buildArguments -BuildSpec 'Pass.Tests.ps1' -ArtifactName 'test-only' 6>&1 | Out-String
+    Assert-True ($testOnly -match 'Found 1 PowerShell source file\(s\)' -and
+        -not (Test-Path -LiteralPath $testOnlyDestination)) 'A test-only selection must be analyzed and remove stale artifacts even though CopyFiles has no matches.'
+    foreach ($mask in @('**/*.Tests.ps1', '**/*.Spec.ps1')) {
+        $selection = "root.ps1`nPass.Tests.ps1`ntest/Pass.Spec.ps1"
+        $options = if ($mask -eq '**/*.Tests.ps1') { @{} } else { @{ TestFiles = $mask } }
+        $output = & $build @buildArguments -BuildSpec $selection -ArtifactName 'scripts' @options 6>&1 | Out-String
+        Assert-True ($output -match 'Found 3 PowerShell source file\(s\)') 'Both masks must analyze every selected source with the scripts output folder.'
+        $run = & $runner -SearchPath $source -FilePattern $mask -ResultsDirectory (Join-Path $root "mask-$($options.Count)") `
+            -TestRunnerCommand $adapter -TestResultsArguments "NUnitXml $PesterVersion" 6>&1 | Out-String
+        $expectedExit = if ($options.Count -eq 0) { 1 } else { 0 }
+        Assert-True ($LASTEXITCODE -eq $expectedExit -and $run -match 'Pass\.(Tests|Spec)\.ps1') 'Excluded test sources must remain discoverable and executable by Pester.'
+    }
+    Write-Fixture 'lint.Tests.ps1' 'Write-Host "test lint failure"'
+    $testSarif = Join-Path $root 'test-sarif'
+    Assert-Fails { & $build @buildArguments -BuildSpec 'lint.Tests.ps1' -SarifDirectory $testSarif } 'Excluded tests must still fail analysis.'
+    Assert-True ((Get-Content -LiteralPath (Join-Path $testSarif 'psscriptanalyzer.sarif') -Raw) -match 'PSAvoidUsingWriteHost') 'Excluded test findings must remain in SARIF.'
     Write-Host "Passed $checks PowerShell build checks."
 }
 finally {

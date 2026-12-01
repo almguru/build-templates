@@ -2,20 +2,23 @@
 .SYNOPSIS
     Discovers and validates PowerShell build sources.
 .DESCRIPTION
-    Lints selected sources, validates module manifests and emits Azure Pipelines
-    variables containing the exact source-relative paths to stage.
+    Lints every file selected by the caller, validates module manifests, and
+    cleans the validated output folder, and reports whether build sources exist.
+    CopyFiles handles artifact selection.
 .PARAMETER SourceDirectory
     Root directory for source discovery.
 .PARAMETER ArtifactStagingDirectory
-    Existing artifact staging root used to validate the destination.
+    Existing artifact staging root whose output folder is cleaned after validation.
 .PARAMETER BuildSpec
     Newline-separated source glob patterns relative to SourceDirectory.
+.PARAMETER TestFiles
+    Pester test-file glob relative to SourceDirectory, checked for unsafe paths.
 .PARAMETER ArtifactName
     Output folder relative to ArtifactStagingDirectory.
 .PARAMETER AnalyzerSeverity
     Comma-separated PSScriptAnalyzer severities that fail validation.
 .PARAMETER TemplateFilesPath
-    Template checkout excluded from discovery when nested under the source root.
+    Template checkout excluded from Pester test-mask validation.
 .PARAMETER SarifDirectory
     Optional directory in which to create a SARIF report of analyzer findings.
 .EXAMPLE
@@ -32,7 +35,8 @@ param(
     [string]$ArtifactName = 'PowerShell',
     [string]$AnalyzerSeverity = 'Error,Warning',
     [string]$TemplateFilesPath = (Split-Path $PSScriptRoot -Parent),
-    [string]$SarifDirectory = ''
+    [string]$SarifDirectory = '',
+    [string]$TestFiles = '**/*.Tests.ps1'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -61,20 +65,24 @@ function Assert-NoLinks {
 
 $sourceFiles = @(
     foreach ($mask in ($BuildSpec -split '\r?\n' | ForEach-Object { $_.Trim() } | Where-Object { $_ })) {
-        & "$PSScriptRoot/Find-GlobFiles.ps1" -SearchPath $root -FilePattern $mask `
-            -ExcludePath $TemplateFilesPath -Strict |
-            Where-Object { $_.Extension -in @('.ps1', '.psm1', '.psd1') }
+        & "$PSScriptRoot/Find-GlobFiles.ps1" -SearchPath $root -FilePattern $mask -Strict
     }
 )
 $pathComparer = if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
 $seenPaths = [Collections.Generic.HashSet[string]]::new($pathComparer)
 $sourceFiles = @($sourceFiles | Where-Object { $seenPaths.Add($_.FullName) })
+& "$PSScriptRoot/Find-GlobFiles.ps1" -SearchPath $root -FilePattern $TestFiles -ExcludePath $TemplateFilesPath -Strict | Out-Null
 if ($sourceFiles.Count -eq 0) {
     Write-Host 'No PowerShell source files found; skipping lint and staging.'
     Write-Host '##vso[task.setvariable variable=almguruPowerShellHasSource]false'
     return
 }
-foreach ($file in $sourceFiles) { Assert-NoLinks $root $file.FullName }
+foreach ($file in $sourceFiles) {
+    if ($file.Extension -notin @('.ps1', '.psm1', '.psd1')) {
+        throw "buildSpec selected a non-PowerShell file: $($file.FullName). Correct the caller's buildSpec masks."
+    }
+    Assert-NoLinks $root $file.FullName
+}
 
 if ([string]::IsNullOrWhiteSpace($ArtifactName) -or [IO.Path]::IsPathRooted($ArtifactName) -or
     $ArtifactName -match '^[A-Za-z]:' -or $ArtifactName -match '[\r\n]' -or
@@ -102,7 +110,7 @@ foreach ($file in $sourceFiles) {
     if ($errors.Count -gt 0) {
         throw "PowerShell parsing failed for '$($file.FullName)': $($errors -join '; ')"
     }
-    Invoke-ScriptAnalyzer -Path $file.FullName -Severity ($AnalyzerSeverity -split ',')
+    Invoke-ScriptAnalyzer -Path $file.FullName -Severity ($AnalyzerSeverity -split ',') -ErrorAction Stop
 }
 )
 if ($SarifDirectory) {
@@ -130,21 +138,5 @@ foreach ($file in $sourceFiles) {
     }
 }
 
-# Use exact validated paths so CopyFiles cannot include other files from broad masks.
-$patterns = foreach ($file in $sourceFiles) {
-    $relative = [IO.Path]::GetRelativePath($root, $file.FullName)
-    if ($relative -match '[\x00-\x1f]' -or (-not $IsWindows -and $relative.Contains('\'))) {
-        throw "Source path contains characters unsupported by CopyFiles@2: $relative"
-    }
-    $relative = $relative.Replace('\', '/')
-    [regex]::Replace($relative, '[\[\]*?!{}()+@# ]', {
-        param($match)
-        if ($match.Value -eq '[') { '[[]' }
-        elseif ($match.Value -eq ']') { '[]]' }
-        elseif ($match.Value -eq '!') { '@(!)' }
-        else { '[' + $match.Value + ']' }
-    })
-}
-$copyPatterns = ($patterns -join "`n").Replace('%', '%AZP25').Replace("`r", '%0D').Replace("`n", '%0A')
-Write-Host "##vso[task.setvariable variable=almguruPowerShellCopyPatterns]$copyPatterns"
+if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
 Write-Host '##vso[task.setvariable variable=almguruPowerShellHasSource]true'
