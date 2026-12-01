@@ -410,8 +410,8 @@ stages:
           - pwsh: |
               $stagingPath = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellRepository'
               $null = New-Item -ItemType Directory -Path $stagingPath -Force
-              Set-Content -LiteralPath (Join-Path $stagingPath 'stale.txt') -Value 'must not be published'
-            displayName: 'Seed stale PowerShell staging content'
+              Set-Content -LiteralPath (Join-Path $stagingPath 'existing.txt') -Value 'preserve existing content'
+            displayName: 'Seed existing PowerShell staging content'
 
           - template: pipelines/lib/build-powershell.yml
             parameters:
@@ -436,9 +436,9 @@ stages:
               artifactName: 'PowerShellRepository'
 
           - pwsh: |
-              $staleFile = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellRepository/stale.txt'
-              if (Test-Path -LiteralPath $staleFile) {
-                  throw 'The PowerShell artifact contains stale content from an earlier template invocation.'
+              $existingFile = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellRepository/existing.txt'
+              if (-not (Test-Path -LiteralPath $existingFile)) {
+                  throw 'The existing PowerShell staging content was removed.'
               }
               if (-not (Test-Path -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellRepository/scripts/Invoke-TestRunner.ps1'))) {
                   throw 'The PowerShell artifact does not contain a matching repository source.'
@@ -446,7 +446,7 @@ stages:
               if (Test-Path -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'PowerShellRepository/src/Sample.PowerShell.Tests/Sample.PowerShell.Tests.ps1')) {
                   throw 'The PowerShell artifact contains a file matching the Pester test mask.'
               }
-            displayName: 'Verify clean PowerShell artifact staging'
+            displayName: 'Verify preserved PowerShell artifact staging'
 
       - job: OptionalPowerShellBuild
         displayName: 'Verify optional PowerShell builds'
@@ -490,6 +490,10 @@ stages:
               Set-Content -LiteralPath (Join-Path $fixture 'asset.txt') -Value 'not a PowerShell source'
               Set-Content -LiteralPath (Join-Path (Split-Path $fixture -Parent) 'Pass.Spec.ps1') -Value "Describe 'Custom mask' { It 'runs' { 1 | Should -Be 1 } }"
               Set-Content -LiteralPath (Join-Path $fixture 'Keep.Tests.ps1') -Value 'Write-Output "outside custom test mask"'
+              $nestedOutput = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'existing/percent%0A[segment]'
+              $null = New-Item -ItemType Directory -Path $nestedOutput -Force
+              Set-Content -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'root-sentinel.txt') -Value 'preserve root'
+              Set-Content -LiteralPath (Join-Path $nestedOutput 'nested-sentinel.txt') -Value 'preserve nested'
             displayName: 'Create copy pattern fixture'
           - template: pipelines/lib/build-powershell.yml
             parameters:
@@ -497,14 +501,32 @@ stages:
               templateRepositoryLocalPath: 's'
               buildSpec: 'powershell-copy-fixture/**/*.ps1'
               testFiles: 'powershell-copy-fixture/**/*.Spec.ps1'
-              artifactName: 'scripts'
+              artifactName: ''
               pesterVersion: '5.7.1'
           - pwsh: |
-              $output = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'scripts/powershell-copy-fixture/special [bracket]'
+              $output = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'powershell-copy-fixture/special [bracket]'
+              if (-not (Test-Path -LiteralPath (Join-Path $output '!+ [ok]%0A.ps1')) -or
+                  (Test-Path -LiteralPath (Join-Path (Split-Path $output -Parent) 'Pass.Spec.ps1')) -or
+                  -not (Test-Path -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'root-sentinel.txt'))) {
+                  throw 'Root staging must preserve source paths, exclude tests, and retain unrelated files.'
+              }
+            displayName: 'Verify PowerShell staging at the artifact root'
+          - template: pipelines/lib/build-powershell.yml
+            parameters:
+              templateRepositoryResourceName: 'self'
+              templateRepositoryLocalPath: 's'
+              buildSpec: 'powershell-copy-fixture/**/*.ps1'
+              testFiles: 'powershell-copy-fixture/**/*.Spec.ps1'
+              artifactName: 'existing/percent%0A[segment]'
+              pesterVersion: '5.7.1'
+          - pwsh: |
+              $output = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'existing/percent%0A[segment]/powershell-copy-fixture/special [bracket]'
               if ((Test-Path -LiteralPath (Join-Path (Split-Path $output -Parent) 'Pass.Spec.ps1')) -or
                   -not (Test-Path -LiteralPath (Join-Path $output 'Keep.Tests.ps1')) -or
-                  -not (Test-Path -LiteralPath (Join-Path $output '!+ [ok]%0A.ps1'))) {
-                  throw 'The scripts artifact folder must exclude only the custom test mask and retain runtime scripts.'
+                  -not (Test-Path -LiteralPath (Join-Path $output '!+ [ok]%0A.ps1')) -or
+                  -not (Test-Path -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'existing/percent%0A[segment]/nested-sentinel.txt')) -or
+                  -not (Test-Path -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'root-sentinel.txt'))) {
+                  throw 'Nested staging must preserve source paths and unrelated files while excluding the custom test mask.'
               }
             displayName: 'Verify custom test exclusion in scripts artifact folder'
           - template: pipelines/lib/build-powershell.yml

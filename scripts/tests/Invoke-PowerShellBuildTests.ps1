@@ -51,7 +51,11 @@ try {
         $template.IndexOf('template: run-pester-tests.yml') -lt $template.IndexOf('task: CopyFiles@2')) 'Build steps must retain their intended order.'
     Assert-True ($template.Contains("Contents: |`n" + '        ${{ parameters.buildSpec }}' + "`n" + '        !${{ parameters.testFiles }}') -and
         $template -match "condition: and\(succeeded\(\), eq\(variables.almguruPowerShellHasSource, 'true'\)\)" -and
-        $template -match 'flattenFolders: false' -and $template -notmatch 'PublishPipelineArtifact') 'CopyFiles must stage only validated files when sources exist, without publishing an artifact.'
+        $template -match 'flattenFolders: false' -and $template -notmatch 'PublishPipelineArtifact' -and
+        $template -notmatch 'CleanTargetFolder' -and
+        $template.Contains('TargetFolder: ''$(almguruPowerShellDestination)''') -and
+        $template.IndexOf("displayName: 'Validate PowerShell staging destination'") -gt $template.IndexOf('template: run-pester-tests.yml') -and
+        $template.IndexOf("displayName: 'Validate PowerShell staging destination'") -lt $template.IndexOf('task: CopyFiles@2')) 'CopyFiles must use the revalidated destination without cleaning or publishing it.'
     $null = New-Item -ItemType Directory -Path $source, $staging, "$helper/scripts", "$root/scripts" -Force
     $empty = & $build @buildArguments 6>&1 | Out-String
     Assert-True ($empty -match 'almguruPowerShellHasSource\]false') 'Default masks with no files must skip.'
@@ -75,6 +79,9 @@ try {
     $step = [regex]::Match($template, "(?m)^  - pwsh: \|\r?\n(?<body>(?: {6}[^\r\n]*\r?\n|[ \t]*\r?\n)*)^    displayName: 'Validate and lint PowerShell source'")
     Assert-True $step.Success 'The validation step must be present.'
     $stepScript = [scriptblock]::Create(($step.Groups['body'].Value -replace '(?m)^ {6}', ''))
+    $destinationStep = [regex]::Match($template, "(?m)^  - pwsh: \|\r?\n(?<body>(?: {6}[^\r\n]*\r?\n|[ \t]*\r?\n)*)^    displayName: 'Validate PowerShell staging destination'")
+    Assert-True $destinationStep.Success 'The pre-copy destination validation step must be present.'
+    $destinationStepScript = [scriptblock]::Create(($destinationStep.Groups['body'].Value -replace '(?m)^ {6}', ''))
     $values = @{
         BUILD_SOURCESDIRECTORY = $source
         BUILD_ARTIFACTSTAGINGDIRECTORY = $staging
@@ -95,6 +102,14 @@ try {
         Assert-True ($stepOutput -match 'almguruPowerShellHasSource\]true' -and
             $stepOutput -match 'powershellSarifGenerated\]true' -and
             (Test-Path -LiteralPath (Join-Path $root 'powershell-sarif/psscriptanalyzer.sarif'))) 'The template step must validate and create a SARIF report.'
+        [Environment]::SetEnvironmentVariable('ALMGURU_ARTIFACT_NAME', '')
+        $destinationOutput = & $destinationStepScript 6>&1 | Out-String
+        Assert-True ($destinationOutput.Contains("##vso[task.setvariable variable=almguruPowerShellDestination]$staging")) 'The template must pass an empty artifact name through to root staging.'
+        if (-not $IsWindows) {
+            $null = New-Item -ItemType SymbolicLink -Path (Join-Path $staging 'root.ps1') -Target (Join-Path $source 'root.ps1')
+            Assert-Fails { & $destinationStepScript } 'A link created after initial validation must fail before copying.'
+            Remove-Item -LiteralPath (Join-Path $staging 'root.ps1') -Force
+        }
         [Environment]::SetEnvironmentVariable('ALMGURU_BUILD_SPEC', '')
         $stepOutput = & $stepScript 6>&1 | Out-String
         Assert-True ($stepOutput -match 'almguruPowerShellHasSource\]false' -and
@@ -118,12 +133,37 @@ try {
         $cases = & $build @buildArguments -BuildSpec "**/Foo.ps1`n**/foo.ps1" 6>&1 | Out-String
         Assert-True ($cases -match 'Found 2 PowerShell source file\(s\)') 'Case-distinct paths must both be retained and overlapping masks deduplicated.'
     }
-    Assert-Fails { & $build @buildArguments -BuildSpec $masks -ArtifactName '..' } 'Unsafe destination must fail.'
+    $null = New-Item -ItemType Directory -Path (Join-Path $staging 'nested/output') -Force
+    Set-Content -LiteralPath (Join-Path $staging 'unrelated.txt') -Value 'preserve root'
+    Set-Content -LiteralPath (Join-Path $staging 'nested/output/unrelated.txt') -Value 'preserve nested'
+    foreach ($artifact in @('', '.', 'nested/output')) {
+        $destinationResult = & $build @buildArguments -BuildSpec 'root.ps1' -ArtifactName $artifact -DestinationOnly 6>&1 | Out-String
+        $expectedDestination = if ($artifact -in @('', '.')) { $staging } else { Join-Path $staging 'nested/output' }
+        Assert-True ($destinationResult.Contains("##vso[task.setvariable variable=almguruPowerShellDestination]$expectedDestination")) 'The validated destination must select the staging root or relative folder.'
+        $null = & $build @buildArguments -BuildSpec 'root.ps1' -ArtifactName $artifact 6>&1
+        Assert-True ((Test-Path -LiteralPath (Join-Path $staging 'unrelated.txt')) -and
+            (Test-Path -LiteralPath (Join-Path $staging 'nested/output/unrelated.txt'))) 'Validation must preserve unrelated staged files.'
+    }
+    foreach ($artifact in @('percent%0A', 'percent%3B', 'percent%5D', 'percent%AZP25', 'folder;name', 'folder]name')) {
+        $result = & $build @buildArguments -BuildSpec 'root.ps1' -ArtifactName $artifact -DestinationOnly 6>&1 | Out-String
+        $encoded = ($result -split '\r?\n' | Where-Object { $_ -like '##vso[[]task.setvariable variable=almguruPowerShellDestination]*' }).Substring('##vso[task.setvariable variable=almguruPowerShellDestination]'.Length)
+        $decoded = $encoded.Replace('%3B', ';').Replace('%0D', "`r").Replace('%0A', "`n").Replace('%5D', ']').Replace('%AZP25', '%')
+        Assert-True ($decoded -ceq (Join-Path $staging $artifact)) "Logging command must preserve the validated destination: $artifact"
+    }
+    foreach ($artifact in @('..', 'nested/../output', '../outside', '/tmp/outside', '\outside', 'C:\outside', 'C:outside', '  ')) {
+        Assert-Fails { & $build @buildArguments -BuildSpec 'root.ps1' -ArtifactName $artifact -DestinationOnly } "Unsafe destination must fail: $artifact"
+    }
+    Assert-Fails { & $build -SourceDirectory $source -ArtifactStagingDirectory $source -BuildSpec 'root.ps1' -ArtifactName '' -DestinationOnly } 'Staging over source must fail.'
     if (-not $IsWindows) {
         $null = New-Item -ItemType SymbolicLink -Path (Join-Path $source 'link.ps1') -Target (Join-Path $source 'root.ps1')
         Assert-Fails { & $build @buildArguments -BuildSpec 'link.ps1' } 'Symbolic link source files must fail.'
         $null = New-Item -ItemType SymbolicLink -Path (Join-Path $staging 'linked') -Target $source
         Assert-Fails { & $build @buildArguments -BuildSpec 'root.ps1' -ArtifactName 'linked' } 'Symbolic link destinations must fail.'
+        $null = New-Item -ItemType Directory -Path (Join-Path $staging 'link-output') -Force
+        $null = New-Item -ItemType SymbolicLink -Path (Join-Path $staging 'link-output/nested') -Target (Join-Path $source 'nested')
+        Assert-Fails { & $build @buildArguments -BuildSpec 'nested/module.psm1' -ArtifactName 'link-output' -DestinationOnly } 'Source-relative output through a symbolic link must fail before copying.'
+        $null = New-Item -ItemType SymbolicLink -Path (Join-Path $staging 'link-output/root.ps1') -Target (Join-Path $source 'root.ps1')
+        Assert-Fails { & $build @buildArguments -BuildSpec 'root.ps1' -ArtifactName 'link-output' -DestinationOnly } 'An existing symbolic link output file must fail before copying.'
     }
     Write-Fixture 'bad.psd1' "@{ ModuleVersion = 'not-a-version' }"
     Assert-Fails { & $build @buildArguments -BuildSpec 'bad.psd1' -AnalyzerSeverity 'Error' } 'Invalid manifests must fail.'
@@ -148,10 +188,10 @@ try {
     Write-Fixture 'test/Pass.Spec.ps1' "Describe 'Custom' { It 'passes' { 1 | Should -Be 1 } }"
     $testOnlyDestination = Join-Path $staging 'test-only'
     $null = New-Item -ItemType Directory -Path $testOnlyDestination -Force
-    Set-Content -LiteralPath (Join-Path $testOnlyDestination 'Stale.Tests.ps1') -Value 'must not be published'
+    Set-Content -LiteralPath (Join-Path $testOnlyDestination 'Stale.Tests.ps1') -Value 'preserve existing file'
     $testOnly = & $build @buildArguments -BuildSpec 'Pass.Tests.ps1' -ArtifactName 'test-only' 6>&1 | Out-String
     Assert-True ($testOnly -match 'Found 1 PowerShell source file\(s\)' -and
-        -not (Test-Path -LiteralPath $testOnlyDestination)) 'A test-only selection must be analyzed and remove stale artifacts even though CopyFiles has no matches.'
+        (Test-Path -LiteralPath (Join-Path $testOnlyDestination 'Stale.Tests.ps1'))) 'A test-only selection must be analyzed without deleting existing artifacts.'
     foreach ($mask in @('**/*.Tests.ps1', '**/*.Spec.ps1')) {
         $selection = "root.ps1`nPass.Tests.ps1`ntest/Pass.Spec.ps1"
         $options = if ($mask -eq '**/*.Tests.ps1') { @{} } else { @{ TestFiles = $mask } }

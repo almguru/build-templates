@@ -32,7 +32,7 @@ parameters:
   - name: unitTestArguments
     type: string
     default: ''
-  # Output folder under Build.ArtifactStagingDirectory.
+  # Output folder under Build.ArtifactStagingDirectory; empty selects the root.
   - name: artifactName
     type: string
     default: 'PowerShell'
@@ -108,6 +108,24 @@ steps:
     inputs:
       SarifsInputDirectory: '$(Agent.TempDirectory)/powershell-sarif'
 
+  - pwsh: |
+      $ErrorActionPreference = 'Stop'
+      & "$env:ALMGURU_TEMPLATE_FILES_PATH/scripts/Invoke-PowerShellValidation.ps1" `
+        -SourceDirectory $env:BUILD_SOURCESDIRECTORY `
+        -ArtifactStagingDirectory $env:BUILD_ARTIFACTSTAGINGDIRECTORY `
+        -BuildSpec $env:ALMGURU_BUILD_SPEC `
+        -TestFiles $env:ALMGURU_TEST_FILES `
+        -ArtifactName $env:ALMGURU_ARTIFACT_NAME `
+        -TemplateFilesPath $env:ALMGURU_TEMPLATE_FILES_PATH `
+        -DestinationOnly
+    displayName: 'Validate PowerShell staging destination'
+    condition: and(succeeded(), eq(variables.almguruPowerShellHasSource, 'true'))
+    env:
+      ALMGURU_BUILD_SPEC: ${{ parameters.buildSpec }}
+      ALMGURU_TEST_FILES: ${{ parameters.testFiles }}
+      ALMGURU_ARTIFACT_NAME: ${{ parameters.artifactName }}
+      ALMGURU_TEMPLATE_FILES_PATH: '$(almguruTemplateFilesPath)'
+
   - task: CopyFiles@2
     displayName: 'Stage PowerShell output'
     condition: and(succeeded(), eq(variables.almguruPowerShellHasSource, 'true'))
@@ -116,7 +134,6 @@ steps:
       Contents: |
         ${{ parameters.buildSpec }}
         !${{ parameters.testFiles }}
-      TargetFolder: '$(Build.ArtifactStagingDirectory)/${{ parameters.artifactName }}'
-      CleanTargetFolder: true
+      TargetFolder: '$(almguruPowerShellDestination)'
       OverWrite: true
       flattenFolders: false
