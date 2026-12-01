@@ -144,8 +144,12 @@ try {
         Assert-True ((Test-Path -LiteralPath (Join-Path $staging 'unrelated.txt')) -and
             (Test-Path -LiteralPath (Join-Path $staging 'nested/output/unrelated.txt'))) 'Validation must preserve unrelated staged files.'
     }
-    $percentResult = & $build @buildArguments -BuildSpec 'root.ps1' -ArtifactName 'percent%0A' -DestinationOnly 6>&1 | Out-String
-    Assert-True ($percentResult.Contains((Join-Path $staging 'percent%250A'))) 'Destination logging must escape percent sequences.'
+    foreach ($artifact in @('percent%0A', 'percent%3B', 'percent%5D', 'percent%AZP25', 'folder;name', 'folder]name')) {
+        $result = & $build @buildArguments -BuildSpec 'root.ps1' -ArtifactName $artifact -DestinationOnly 6>&1 | Out-String
+        $encoded = ($result -split '\r?\n' | Where-Object { $_ -like '##vso[[]task.setvariable variable=almguruPowerShellDestination]*' }).Substring('##vso[task.setvariable variable=almguruPowerShellDestination]'.Length)
+        $decoded = $encoded.Replace('%3B', ';').Replace('%0D', "`r").Replace('%0A', "`n").Replace('%5D', ']').Replace('%AZP25', '%')
+        Assert-True ($decoded -ceq (Join-Path $staging $artifact)) "Logging command must preserve the validated destination: $artifact"
+    }
     foreach ($artifact in @('..', 'nested/../output', '../outside', '/tmp/outside', '\outside', 'C:\outside', 'C:outside', '  ')) {
         Assert-Fails { & $build @buildArguments -BuildSpec 'root.ps1' -ArtifactName $artifact -DestinationOnly } "Unsafe destination must fail: $artifact"
     }

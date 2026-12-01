@@ -108,7 +108,7 @@ foreach ($file in $sourceFiles) {
     Assert-NoLinks $stagingRoot (Join-Path $destination $relativePath)
 }
 if ($DestinationOnly) {
-    $escapedDestination = $destination.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+    $escapedDestination = $destination.Replace('%', '%AZP25').Replace(';', '%3B').Replace("`r", '%0D').Replace("`n", '%0A').Replace(']', '%5D')
     Write-Host "##vso[task.setvariable variable=almguruPowerShellDestination]$escapedDestination"
     return
 }

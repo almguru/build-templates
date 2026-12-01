@@ -490,7 +490,7 @@ stages:
               Set-Content -LiteralPath (Join-Path $fixture 'asset.txt') -Value 'not a PowerShell source'
               Set-Content -LiteralPath (Join-Path (Split-Path $fixture -Parent) 'Pass.Spec.ps1') -Value "Describe 'Custom mask' { It 'runs' { 1 | Should -Be 1 } }"
               Set-Content -LiteralPath (Join-Path $fixture 'Keep.Tests.ps1') -Value 'Write-Output "outside custom test mask"'
-              $nestedOutput = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'existing/scripts'
+              $nestedOutput = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'existing/percent%0A[segment]'
               $null = New-Item -ItemType Directory -Path $nestedOutput -Force
               Set-Content -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'root-sentinel.txt') -Value 'preserve root'
               Set-Content -LiteralPath (Join-Path $nestedOutput 'nested-sentinel.txt') -Value 'preserve nested'
@@ -517,14 +517,14 @@ stages:
               templateRepositoryLocalPath: 's'
               buildSpec: 'powershell-copy-fixture/**/*.ps1'
               testFiles: 'powershell-copy-fixture/**/*.Spec.ps1'
-              artifactName: 'existing/scripts'
+              artifactName: 'existing/percent%0A[segment]'
               pesterVersion: '5.7.1'
           - pwsh: |
-              $output = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'existing/scripts/powershell-copy-fixture/special [bracket]'
+              $output = Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'existing/percent%0A[segment]/powershell-copy-fixture/special [bracket]'
               if ((Test-Path -LiteralPath (Join-Path (Split-Path $output -Parent) 'Pass.Spec.ps1')) -or
                   -not (Test-Path -LiteralPath (Join-Path $output 'Keep.Tests.ps1')) -or
                   -not (Test-Path -LiteralPath (Join-Path $output '!+ [ok]%0A.ps1')) -or
-                  -not (Test-Path -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'existing/scripts/nested-sentinel.txt')) -or
+                  -not (Test-Path -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'existing/percent%0A[segment]/nested-sentinel.txt')) -or
                   -not (Test-Path -LiteralPath (Join-Path $env:BUILD_ARTIFACTSTAGINGDIRECTORY 'root-sentinel.txt'))) {
                   throw 'Nested staging must preserve source paths and unrelated files while excluding the custom test mask.'
               }
