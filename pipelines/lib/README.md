@@ -208,13 +208,13 @@ The template also converts PSScriptAnalyzer findings to SARIF and publishes them
 | `pesterVersion` | string | `'latest'` | Latest stable Pester or an exact stable version, 5 or newer |
 | `scriptAnalyzerSeverity` | object | `['Error', 'Warning']` | PSScriptAnalyzer severities that fail the build |
 | `unitTestArguments` | string | `''` | Supported Pester options forwarded to the shared acceptance-test runner |
-| `artifactName` | string | `'PowerShell'` | Relative output folder under `$(Build.ArtifactStagingDirectory)` |
+| `artifactName` | string | `'PowerShell'` | Relative output folder under `$(Build.ArtifactStagingDirectory)`; empty selects the root |
 | `beforeBuildSteps` | stepList | `[]` | Custom steps before validation and linting |
 | `beforeTestsSteps` | stepList | `[]` | Custom steps before Pester unit tests |
 
 The template uses `$(Build.SourcesDirectory)` as the consumer checkout; explicitly check out `self` to `s` when using multiple repositories. `templateRepositoryResourceName` normally uses `almguru-templates`; set it to `self` when helper scripts are in the consumer repository. Set `templateRepositoryLocalPath` for a non-default helper checkout.
 
-`buildSpec` selects the files to analyze and copy, preserving their paths relative to the consumer root; `**/` includes root files. Every match is validated: selecting a non-PowerShell file fails the build instead of silently filtering it out. Callers must supply include masks for `.ps1`, `.psm1`, and `.psd1` files and scope them to the intended source folders, including avoiding a nested helper checkout if it should not be packaged. If no sources match, linting and staging are skipped. If no tests match, Pester execution and result publishing are skipped. Paths must stay inside their respective roots and symbolic-link build paths are rejected. The output is staged under `$(Build.ArtifactStagingDirectory)/${{ parameters.artifactName }}`; the caller handles artifact publishing.
+`buildSpec` selects the files to analyze and copy, preserving their paths relative to the consumer root; `**/` includes root files. Every match is validated: selecting a non-PowerShell file fails the build instead of silently filtering it out. Callers must supply include masks for `.ps1`, `.psm1`, and `.psd1` files and scope them to the intended source folders, including avoiding a nested helper checkout if it should not be packaged. If no sources match, linting and staging are skipped. If no tests match, Pester execution and result publishing are skipped. Paths must stay inside their respective roots and symbolic-link build paths are rejected. The output is staged under `$(Build.ArtifactStagingDirectory)/${{ parameters.artifactName }}`; set `artifactName: ''` to stage at the root. Absolute paths and `..` path segments are rejected; the caller handles artifact publishing.
 
 Build and test hooks run before their respective discovery phases. Tool installation may run even when no files match; tests are discovered independently of source files.
 
@@ -225,9 +225,8 @@ their normal staging behavior. `CopyFiles@2` receives `buildSpec` directly as it
 include patterns followed by `!${{ parameters.testFiles }}` as an exclusion.
 Analysis does not exclude tests. If all selected sources are tests, analysis and
 Pester still run and CopyFiles has no files to copy.
-After successful source validation, any existing output folder is removed.
-CopyFiles recreates it only when files remain to copy, so a test-only selection
-cannot leave stale artifacts available for publication.
+Existing staging contents are not cleaned. Selected files overwrite files at the
+same paths; unrelated files remain, even when only test files are selected.
 
 Callers are responsible for masks that work for both discovery and CopyFiles:
 use explicit relative paths and `**/` for recursive matching, with casing that

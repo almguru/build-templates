@@ -3,24 +3,25 @@
     Discovers and validates PowerShell build sources.
 .DESCRIPTION
     Lints every file selected by the caller, validates module manifests, and
-    cleans the validated output folder, and reports whether build sources exist.
-    CopyFiles handles artifact selection.
+    reports whether build sources exist. CopyFiles handles artifact selection.
 .PARAMETER SourceDirectory
     Root directory for source discovery.
 .PARAMETER ArtifactStagingDirectory
-    Existing artifact staging root whose output folder is cleaned after validation.
+    Existing artifact staging root for the output folder.
 .PARAMETER BuildSpec
     Newline-separated source glob patterns relative to SourceDirectory.
 .PARAMETER TestFiles
     Pester test-file glob relative to SourceDirectory, checked for unsafe paths.
 .PARAMETER ArtifactName
-    Output folder relative to ArtifactStagingDirectory.
+    Output folder relative to ArtifactStagingDirectory, or empty for its root.
 .PARAMETER AnalyzerSeverity
     Comma-separated PSScriptAnalyzer severities that fail validation.
 .PARAMETER TemplateFilesPath
     Template checkout excluded from Pester test-mask validation.
 .PARAMETER SarifDirectory
     Optional directory in which to create a SARIF report of analyzer findings.
+.PARAMETER DestinationOnly
+    Revalidate the destination and selected output paths immediately before copying.
 .EXAMPLE
     ./scripts/Invoke-PowerShellValidation.ps1 -SourceDirectory ./src -ArtifactStagingDirectory ./artifacts
 #>
@@ -32,11 +33,13 @@ param(
     [string]$ArtifactStagingDirectory,
     [AllowEmptyString()]
     [string]$BuildSpec = "**/*.ps1`n**/*.psm1`n**/*.psd1",
+    [AllowEmptyString()]
     [string]$ArtifactName = 'PowerShell',
     [string]$AnalyzerSeverity = 'Error,Warning',
     [string]$TemplateFilesPath = (Split-Path $PSScriptRoot -Parent),
     [string]$SarifDirectory = '',
-    [string]$TestFiles = '**/*.Tests.ps1'
+    [string]$TestFiles = '**/*.Tests.ps1',
+    [switch]$DestinationOnly
 )
 
 $ErrorActionPreference = 'Stop'
@@ -84,20 +87,30 @@ foreach ($file in $sourceFiles) {
     Assert-NoLinks $root $file.FullName
 }
 
-if ([string]::IsNullOrWhiteSpace($ArtifactName) -or [IO.Path]::IsPathRooted($ArtifactName) -or
+if (($ArtifactName.Length -gt 0 -and [string]::IsNullOrWhiteSpace($ArtifactName)) -or
+    [IO.Path]::IsPathRooted($ArtifactName) -or $ArtifactName -match '^[\\/]' -or
     $ArtifactName -match '^[A-Za-z]:' -or $ArtifactName -match '[\r\n]' -or
     @($ArtifactName -split '[\\/]' | Where-Object { $_ -eq '..' }).Count -gt 0) {
-    throw "artifactName must be a nonempty relative path without '..' segments."
+    throw "artifactName must be empty or a relative path without '..' segments."
 }
 $stagingRoot = (Resolve-Path -LiteralPath $ArtifactStagingDirectory).Path
-$destination = [IO.Path]::GetFullPath((Join-Path $stagingRoot $ArtifactName))
-if (-not (Test-Within $stagingRoot $destination) -or $destination.Equals($stagingRoot, $comparison) -or
+$destination = if ($ArtifactName -eq '') { $stagingRoot } else { [IO.Path]::GetFullPath((Join-Path $stagingRoot $ArtifactName)) }
+if (-not (Test-Within $stagingRoot $destination) -or
     (Test-Within $destination $root) -or (Test-Within $root $destination)) {
-    throw 'artifactName must be a separate subdirectory of ArtifactStagingDirectory.'
+    throw 'artifactName must be within ArtifactStagingDirectory and separate from the source directory.'
 }
 Assert-NoLinks $stagingRoot $destination
 if ((Test-Path -LiteralPath $destination) -and -not (Test-Path -LiteralPath $destination -PathType Container)) {
     throw "Staging path is not a directory: $destination"
+}
+foreach ($file in $sourceFiles) {
+    $relativePath = [IO.Path]::GetRelativePath($root, $file.FullName)
+    Assert-NoLinks $stagingRoot (Join-Path $destination $relativePath)
+}
+if ($DestinationOnly) {
+    $escapedDestination = $destination.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+    Write-Host "##vso[task.setvariable variable=almguruPowerShellDestination]$escapedDestination"
+    return
 }
 
 Write-Host "Found $($sourceFiles.Count) PowerShell source file(s)."
@@ -138,5 +151,4 @@ foreach ($file in $sourceFiles) {
     }
 }
 
-if (Test-Path -LiteralPath $destination) { Remove-Item -LiteralPath $destination -Recurse -Force }
 Write-Host '##vso[task.setvariable variable=almguruPowerShellHasSource]true'
