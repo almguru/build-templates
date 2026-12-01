@@ -73,6 +73,10 @@ $sourceFiles = @(
 $pathComparer = if ($IsWindows) { [StringComparer]::OrdinalIgnoreCase } else { [StringComparer]::Ordinal }
 $seenPaths = [Collections.Generic.HashSet[string]]::new($pathComparer)
 $sourceFiles = @($sourceFiles | Where-Object { $seenPaths.Add($_.FullName) })
+$testPaths = [Collections.Generic.HashSet[string]]::new($pathComparer)
+foreach ($file in (& "$PSScriptRoot/Find-GlobFiles.ps1" -SearchPath $root -FilePattern $TestFiles -ExcludePath $TemplateFilesPath -Strict)) {
+    $null = $testPaths.Add($file.FullName)
+}
 if ($sourceFiles.Count -eq 0) {
     Write-Host 'No PowerShell source files found; skipping lint and staging.'
     Write-Host '##vso[task.setvariable variable=almguruPowerShellHasSource]false'
@@ -134,10 +138,6 @@ foreach ($file in $sourceFiles) {
     }
 }
 
-$testPaths = [Collections.Generic.HashSet[string]]::new($pathComparer)
-foreach ($file in (& "$PSScriptRoot/Find-GlobFiles.ps1" -SearchPath $root -FilePattern $TestFiles -ExcludePath $TemplateFilesPath)) {
-    $null = $testPaths.Add($file.FullName)
-}
 $artifactFiles = @($sourceFiles | Where-Object { -not $testPaths.Contains($_.FullName) })
 
 # Use exact validated non-test paths so CopyFiles cannot include other files.

@@ -61,9 +61,11 @@ try {
     $empty = & $build @buildArguments -BuildSpec 'missing' 6>&1 | Out-String
     Assert-True ($empty -match 'almguruPowerShellHasSource\]false') 'Missing literal path must skip.'
     Assert-Fails { & $build @buildArguments -BuildSpec '../*.ps1' } 'Traversal masks must fail.'
+    Assert-Fails { & $build @buildArguments -BuildSpec 'missing' -TestFiles '../*.Tests.ps1' } 'Traversal test masks must fail even when no build sources match.'
     Copy-Item -LiteralPath (Join-Path $scripts 'Find-GlobFiles.ps1') -Destination "$helper/scripts/Find-GlobFiles.ps1"
     Copy-Item -LiteralPath (Join-Path $scripts 'Find-GlobFiles.ps1') -Destination "$root/scripts/Find-GlobFiles.ps1"
     Write-Fixture 'root.ps1' 'Write-Output "root"'
+    Assert-Fails { & $build @buildArguments -BuildSpec 'root.ps1' -TestFiles '../*.Tests.ps1' } 'Traversal test masks must fail when build sources exist.'
     Write-Fixture 'nested/module.psm1' 'function Get-Sample { "sample" }'
     Write-Fixture 'nested/settings.psd1' "@{ Value = 'sample' }"
     Write-Fixture 'nested/data.txt' 'companion'
