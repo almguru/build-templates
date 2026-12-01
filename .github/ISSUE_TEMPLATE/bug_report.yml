@@ -1,0 +1,50 @@
+name: Bug report
+description: Report a reproducible defect using the Azure DevOps bug format.
+title: "[BUG] "
+labels: ["bug"]
+assignees: []
+body:
+  - type: markdown
+    attributes:
+      value: |
+        When fixing this bug, create your branch using `bugfix/brief-description-of-fix`.
+
+  - type: textarea
+    id: repro_steps
+    attributes:
+      label: Repro Steps
+      description: Provide ordered steps to reproduce the bug and describe the actual result.
+      placeholder: |
+        1. ...
+        2. ...
+
+        **Actual result:** ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance_criteria
+    attributes:
+      label: Acceptance Criteria
+      description: Describe the expected behavior after the bug is fixed. Use numbered BDD scenarios with bold Given/When/Then steps.
+      placeholder: |
+        ## **Scenario 1**: The affected behavior works as expected
+
+        - **Given** ...
+        - **When** ...
+        - **Then** ...
+    validations:
+      required: true
+
+  - type: textarea
+    id: system_info
+    attributes:
+      label: System Info
+      description: Include the environment and versions needed to reproduce the bug. Do not include secrets.
+      placeholder: |
+        - OS:
+        - Application/component version:
+        - Runtime/browser/tool version:
+        - Additional environment details:
+    validations:
+      required: true
